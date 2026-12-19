@@ -4,9 +4,9 @@ import { html, render, useState, useEffect, useMemo, useCallback, useRef } from 
 const SUPABASE_URL = 'https://cuydvpajxdloezgeouhi.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_2-fuqrPGktM2MJUB0MV0RQ_oAWQtfEU';
 const MY_EMAIL = 'joshuatgrant@hotmail.co.uk';
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
 // ---------- small helpers ----------
@@ -374,36 +374,63 @@ function Detail({ sel, ...p }) {
   return null;
 }
 
-// ---------- sign in ----------
+// ---------- sign in (email + password; works with iCloud Keychain / password managers) ----------
+const APP_URL = location.origin + location.pathname.replace(/index\.html$/, '');
 function SignIn() {
+  const [mode, setMode] = useState('in'); // in | create | forgot
   const [email, setEmail] = useState(MY_EMAIL);
-  const [code, setCode] = useState('');
-  const [sent, setSent] = useState(false);
+  const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const send = async (e) => {
-    e.preventDefault(); setBusy(true); setErr('');
-    const { error } = await sb.auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: true } });
-    setBusy(false);
-    if (error) setErr(error.message); else setSent(true);
-  };
-  const verify = async (e) => {
-    e.preventDefault(); setBusy(true); setErr('');
-    const { error } = await sb.auth.verifyOtp({ email: email.trim(), token: code.trim(), type: 'email' });
+  const [msg, setMsg] = useState('');
+  const go = async (e) => {
+    e.preventDefault(); setBusy(true); setErr(''); setMsg('');
+    const em = email.trim();
+    let error;
+    if (mode === 'in') ({ error } = await sb.auth.signInWithPassword({ email: em, password: pw }));
+    if (mode === 'create') {
+      const r = await sb.auth.signUp({ email: em, password: pw, options: { emailRedirectTo: APP_URL } });
+      error = r.error;
+      if (!error && !r.data.session) setMsg('Check your email and tap the confirm link once (it opens in Safari: that is fine). Then come back here and sign in.');
+    }
+    if (mode === 'forgot') {
+      ({ error } = await sb.auth.resetPasswordForEmail(em, { redirectTo: APP_URL }));
+      if (!error) setMsg('Reset link sent. Open it, set a new password there, then sign in here.');
+    }
     setBusy(false);
     if (error) setErr(error.message);
   };
-  return html`<div class="center"><form class="login" onSubmit=${sent ? verify : send}>
+  const label = { in: 'Sign in', create: 'Create account', forgot: 'Send reset link' }[mode];
+  return html`<div class="center"><form class="login" onSubmit=${go}>
     <h1>Life Admin</h1>
-    ${!sent
-      ? html`<label class="muted" for="em">Email</label>
-        <input id="em" type="email" autocomplete="email" value=${email} onInput=${(e) => setEmail(e.target.value)} required />
-        <button class="btn primary" disabled=${busy} type="submit">${busy ? 'Sending…' : 'Send me a code'}</button>`
-      : html`<p class="prose">Code sent to ${email}. Type it here:</p>
-        <label class="muted" for="cd">Code</label>
-        <input id="cd" inputmode="numeric" autocomplete="one-time-code" value=${code} onInput=${(e) => setCode(e.target.value)} required />
-        <button class="btn primary" disabled=${busy} type="submit">${busy ? 'Checking…' : 'Sign in'}</button>
-        <button type="button" class="linkbtn" onClick=${() => { setSent(false); setCode(''); }}>Use a different email / resend</button>`}
+    <label class="muted" for="em">Email</label>
+    <input id="em" type="email" autocomplete="username" value=${email} onInput=${(e) => setEmail(e.target.value)} required />
+    ${mode !== 'forgot' ? html`<label class="muted" for="pw">Password</label>
+      <input id="pw" type="password" autocomplete=${mode === 'create' ? 'new-password' : 'current-password'} minlength="8" value=${pw} onInput=${(e) => setPw(e.target.value)} required />` : null}
+    <button class="btn primary" disabled=${busy} type="submit" style="justify-content:center">${busy ? 'One moment…' : label}</button>
+    ${msg ? html`<p class="prose">${msg}</p>` : null}
+    ${err ? html`<div class="err">${err}</div>` : null}
+    <div style="display:flex;gap:16px;flex-wrap:wrap">
+      ${mode !== 'in' ? html`<button type="button" class="linkbtn" onClick=${() => setMode('in')}>Sign in</button>` : null}
+      ${mode !== 'create' ? html`<button type="button" class="linkbtn" onClick=${() => setMode('create')}>First time? Create account</button>` : null}
+      ${mode !== 'forgot' ? html`<button type="button" class="linkbtn" onClick=${() => setMode('forgot')}>Forgot password</button>` : null}
+    </div>
+  </form></div>`;
+}
+
+// Opened from a password-reset email (usually in Safari): set the new password here.
+function NewPassword({ done }) {
+  const [pw, setPw] = useState('');
+  const [err, setErr] = useState('');
+  const save = async (e) => {
+    e.preventDefault();
+    const { error } = await sb.auth.updateUser({ password: pw });
+    if (error) setErr(error.message); else done();
+  };
+  return html`<div class="center"><form class="login" onSubmit=${save}>
+    <h1>New password</h1>
+    <input type="password" autocomplete="new-password" minlength="8" aria-label="New password" value=${pw} onInput=${(e) => setPw(e.target.value)} required />
+    <button class="btn primary" type="submit" style="justify-content:center">Save password</button>
     ${err ? html`<div class="err">${err}</div>` : null}
   </form></div>`;
 }
@@ -539,12 +566,17 @@ function App({ session }) {
 
 function Root() {
   const [session, setSession] = useState(undefined);
+  const [recovering, setRecovering] = useState(false);
   useEffect(() => {
     sb.auth.getSession().then(({ data }) => setSession(data.session ?? null));
-    const { data: sub } = sb.auth.onAuthStateChange((_e, s) => setSession(s ?? null));
+    const { data: sub } = sb.auth.onAuthStateChange((e, s) => {
+      if (e === 'PASSWORD_RECOVERY') setRecovering(true);
+      setSession(s ?? null);
+    });
     return () => sub.subscription.unsubscribe();
   }, []);
   if (session === undefined) return html`<div class="center"><p class="muted">Loading…</p></div>`;
+  if (recovering) return html`<${NewPassword} done=${() => { setRecovering(false); history.replaceState(null, '', APP_URL); }} />`;
   if (!session) return html`<${SignIn} />`;
   return html`<${App} session=${session} />`;
 }
