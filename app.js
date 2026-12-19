@@ -4,7 +4,7 @@ import { html, render, useState, useEffect, useMemo, useCallback, useRef } from 
 const SUPABASE_URL = 'https://cuydvpajxdloezgeouhi.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_2-fuqrPGktM2MJUB0MV0RQ_oAWQtfEU';
 const MY_EMAIL = 'joshuatgrant@hotmail.co.uk';
-const VERSION = '1.1.1';
+const VERSION = '1.1.2';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
@@ -140,7 +140,7 @@ const Section = ({ title, children, right }) => html`<div>
 </div>`;
 
 // ---------- Today list ----------
-function TodayList({ data, stats, selected, open, act, showStats, wide }) {
+function TodayList({ data, stats, selected, open, act, showStats, wide, showGear }) {
   const t = data.date;
   const areaName = (id) => data.areas.find((a) => a.id === id)?.name ?? '';
   const tasks = data.tasks;
@@ -166,7 +166,7 @@ function TodayList({ data, stats, selected, open, act, showStats, wide }) {
   return html`<div>
     <div class="head">
       <div><div class="date">${dateLabel}</div><h1>Today</h1></div>
-      ${!wide ? html`<button class="iconbtn" aria-label="Settings" onClick=${() => open({ kind: 'settings' })}><${Icon} d=${GEAR} /></button>` : null}
+      ${showGear ? html`<button class="iconbtn" aria-label="Settings" onClick=${() => open({ kind: 'settings' })}><${Icon} d=${GEAR} /></button>` : null}
     </div>
     ${showStats ? html`<${StatsStrip} stats=${stats} onOpen=${() => open({ kind: 'home' })} />` : null}
     <${Section} title="Know right now">
@@ -639,7 +639,7 @@ function App({ session }) {
         ? html`<${AreaPage} ...${common} areaId=${areaId} onBack=${layout === 'three' ? null : () => setAreaId(null)} />`
         : html`<${AreasList} data=${data} openArea=${(id) => setAreaId(id)} />`;
     }
-    return html`<${TodayList} ...${common} stats=${stats} showStats=${layout !== 'three'} wide=${layout === 'three'} />`;
+    return html`<${TodayList} ...${common} stats=${stats} showStats=${layout !== 'three'} wide=${layout === 'three'} showGear=${layout === 'two'} />`;
   };
   const banner = err ? html`<div class="card empty err" style="margin-bottom:10px">Offline or error: showing last saved view. ${err}</div>` : null;
 
@@ -648,7 +648,8 @@ function App({ session }) {
       <div class="list">${banner}${listContent()}</div>
       <nav class="tabs" aria-label="Sections">
         ${[['today', 'Today'], ['areas', 'Areas'], ['search', 'Search']].map(([k, l]) => html`<button class=${tab === k ? 'on' : ''} aria-current=${tab === k ? 'page' : null}
-          onClick=${() => { if (k === tab && k === 'areas') setAreaId(null); setTab(k); }}>${l}</button>`)}
+          onClick=${() => { if (k === tab && k === 'areas') setAreaId(null); setTab(k); setSel(null); }}>${l}</button>`)}
+        <button class=${sel?.kind === 'settings' ? 'on' : ''} onClick=${() => open({ kind: 'settings' })}>Settings</button>
       </nav>
       ${sel ? html`<div class="overlay"><button class="back" onClick=${() => setSel(null)}>‹ Back</button><${Detail} sel=${sel} ...${detailProps} /></div>` : null}
     </div>`;
