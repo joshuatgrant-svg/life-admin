@@ -4,7 +4,7 @@ import { html, render, useState, useEffect, useMemo, useCallback, useRef } from 
 const SUPABASE_URL = 'https://cuydvpajxdloezgeouhi.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_2-fuqrPGktM2MJUB0MV0RQ_oAWQtfEU';
 const MY_EMAIL = 'joshuatgrant@hotmail.co.uk';
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
@@ -437,6 +437,14 @@ function Home({ data, open, version, showArea }) {
       .map((x) => ({ key: 't' + x.id, label: x.title, tag: x.kind === 'waiting_on_others' ? 'Reply due' : x.kind === 'waiting_on_me' ? 'Decide' : 'Due', go: () => open({ kind: 'task', id: x.id }) })),
     ...recs.filter((r) => r.expires_on === d).map((r) => ({ key: 'e' + r.id, label: r.title, tag: 'Renews', go: () => open({ kind: 'record', id: r.id }) })),
   ];
+  const dayLabel = (d, i) => html`${i === 0 ? 'Today' : fmt(d, { weekday: 'short' })} <span class="muted" style="font-weight:500">${fmt(d, { day: 'numeric' })}</span>`;
+  const weekRows = [];
+  days.forEach((d, i) => {
+    const items = itemsFor(d);
+    const last = weekRows[weekRows.length - 1];
+    if (!items.length && last && last.free) { last.end = i; last.label = html`${dayLabel(days[last.start], last.start)} – ${dayLabel(d, i)}`; return; }
+    weekRows.push(items.length ? { key: d, items, label: dayLabel(d, i) } : { key: d, free: true, start: i, end: i, label: dayLabel(d, i) });
+  });
   // health
   const series = useMemo(() => {
     if (!stats) return null;
@@ -454,17 +462,19 @@ function Home({ data, open, version, showArea }) {
     <h2 style="margin-top:0">Overview</h2>
 
     <h2 class="sec">This week</h2>
-    <div class="card">
-      ${days.map((d, i) => {
-        const items = itemsFor(d);
-        return html`<div class="row" style="align-items:flex-start;cursor:default">
-          <span style="width:62px;flex:none;font-weight:600;font-size:13px">${i === 0 ? 'Today' : fmt(d, { weekday: 'short' })} <span class="muted" style="font-weight:500">${fmt(d, { day: 'numeric' })}</span></span>
-          <span class="t" style="display:flex;flex-direction:column;gap:4px">
-            ${items.length ? items.map((it) => html`<button key=${it.key} onClick=${it.go} style="background:none;border:none;padding:0;text-align:left;cursor:pointer;font-size:14px">
-              <span class="muted" style="font-size:12px">${it.tag} · </span>${it.label}</button>`) : html`<span class="muted" style="font-size:14px">—</span>`}
-          </span>
-        </div>`;
-      })}
+    <div class="card week">
+      ${weekRows.map((w) => w.free
+        ? html`<div key=${w.key} class="row" style="cursor:default">
+            <span style="width:110px;flex:none;font-weight:600;font-size:13px">${w.label}</span>
+            <span class="t free">free</span>
+          </div>`
+        : html`<div key=${w.key} class="row" style="align-items:flex-start;cursor:default">
+            <span style="width:110px;flex:none;font-weight:600;font-size:13px">${w.label}</span>
+            <span class="t" style="display:flex;flex-direction:column;gap:4px">
+              ${w.items.map((it) => html`<button key=${it.key} onClick=${it.go} style="background:none;border:none;padding:0;text-align:left;cursor:pointer;font-size:14px">
+                <span class="muted" style="font-size:12px">${it.tag} · </span>${it.label}</button>`)}
+            </span>
+          </div>`)}
     </div>
 
     <h2 class="sec">Health</h2>
