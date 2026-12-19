@@ -29,7 +29,14 @@
 <div id="app"></div>
 <script type="module" src="app.js"></script>
 <script>
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
+      document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') reg.update(); });
+    });
+    // when a new version takes over, reload once so the new code runs
+    var reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () { if (!reloaded) { reloaded = true; location.reload(); } });
+  }
 </script>
 </body>
 </html>
