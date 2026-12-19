@@ -4,7 +4,7 @@ import { html, render, useState, useEffect, useMemo, useCallback, useRef } from 
 const SUPABASE_URL = 'https://cuydvpajxdloezgeouhi.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_2-fuqrPGktM2MJUB0MV0RQ_oAWQtfEU';
 const MY_EMAIL = 'joshuatgrant@hotmail.co.uk';
-const VERSION = '1.1.2';
+const VERSION = '1.2.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
@@ -29,6 +29,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const byDue = (a, b) => (a.due_date ?? '9999').localeCompare(b.due_date ?? '9999');
 const KIND = { todo: 'To do', waiting_on_me: 'Waiting on me', waiting_on_others: 'Waiting on others' };
 const TYPE = { email: 'Email', document: 'Document', confirmation: 'Confirmation', purchase: 'Purchase', appointment: 'Appointment', meeting: 'Meeting', note: 'Note', training: 'Training' };
+const mailUrl = (id) => (id ? 'message://' + encodeURIComponent(id.trim().startsWith('<') ? id.trim() : '<' + id.trim() + '>') : null);
 const money = (a, c) => (a == null ? null : `${c || 'CHF'} ${Number(a).toLocaleString('en-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -306,7 +307,8 @@ function TaskDetail({ id, data, open, act, version }) {
         ? html`<button class="btn" onClick=${() => act.undone(task)}>Reopen</button>`
         : html`<button class="btn primary" onClick=${() => act.done(task)}>${task.kind === 'waiting_on_others' ? 'Mark answered' : 'Done'}</button>
                <button class="btn" onClick=${() => act.push(task, 7)}>Push back a week</button>`}
-      ${src?.link ? html`<a class="btn" href=${src.link} target="_blank" rel="noopener">Open email</a>` : null}
+      ${src?.message_id ? html`<a class="btn" href=${mailUrl(src.message_id)}>Open in Mail</a>` : null}
+      ${src?.link ? html`<a class="btn" href=${src.link} target="_blank" rel="noopener">${src?.message_id ? 'Outlook web' : 'Open email'}</a>` : null}
     </div>
   </div>`;
 }
@@ -349,7 +351,8 @@ function RecordDetail({ id, data, open, act, version }) {
     ${tasks.length ? html`<h2 class="sec">Tasks from this</h2><div class="card">${tasks.map((x) => html`<${TaskRow} key=${x.id} task=${x} onOpen=${() => open({ kind: 'task', id: x.id })} />`)}</div>` : null}
     ${thread.length > 1 ? html`<h2 class="sec">Thread · ${rec.thread}</h2><div class="card thread">${thread.map((r) => html`<${RecRow} key=${r.id} rec=${r} sel=${r.id === rec.id} onOpen=${() => open({ kind: 'record', id: r.id })} />`)}</div>` : null}
     <div class="actions">
-      ${rec.link ? html`<a class="btn primary" href=${rec.link} target="_blank" rel="noopener">Open email</a>` : null}
+      ${rec.message_id ? html`<a class="btn primary" href=${mailUrl(rec.message_id)}>Open in Mail</a>` : null}
+      ${rec.link ? html`<a class=${rec.message_id ? 'btn' : 'btn primary'} href=${rec.link} target="_blank" rel="noopener">${rec.message_id ? 'Outlook web' : 'Open email'}</a>` : null}
     </div>
   </div>`;
 }

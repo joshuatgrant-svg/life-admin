@@ -9,7 +9,7 @@ const db = createClient(
   { auth: { persistSession: false } },
 );
 
-const SERVER = { name: "life-admin", version: "1.1.0" };
+const SERVER = { name: "life-admin", version: "1.2.0" };
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const TZ = "Europe/Zurich";
 
@@ -186,6 +186,10 @@ async function listTasks(a: Args) {
 
 async function fileRecord(a: Args) {
   if (!a.title) throw new Error("title is required");
+  if (a.message_id) {
+    const { data: dup } = await db.from("records").select("id,title,occurred_on").eq("message_id", a.message_id).limit(1);
+    if (dup && dup.length) return { already_filed: true, record: dup[0] };
+  }
   if (a.link) {
     const { data: dup } = await db.from("records").select("id,title,occurred_on").eq("link", a.link).limit(1);
     if (dup && dup.length) return { already_filed: true, record: dup[0] };
@@ -193,7 +197,7 @@ async function fileRecord(a: Args) {
   const row = clean({
     title: a.title, type: a.type, occurred_on: resolveDate(a.occurred_on) ?? undefined,
     area_id: await areaId(a.area), summary: a.summary, details: a.details, people: a.people,
-    thread: a.thread, link: a.link, reference: a.reference, amount: a.amount, currency: a.currency,
+    thread: a.thread, link: a.link, message_id: a.message_id, reference: a.reference, amount: a.amount, currency: a.currency,
     expires_on: resolveDate(a.expires_on), seen_at: a.mark_seen ? new Date().toISOString() : undefined,
   });
   const { data, error } = await db.from("records").insert(row).select("id,title,type,occurred_on,expires_on").single();
@@ -206,7 +210,7 @@ async function updateRecord(a: Args) {
   const row = clean({
     title: a.title, type: a.type, occurred_on: resolveDate(a.occurred_on) ?? undefined,
     area_id: await areaId(a.area), summary: a.summary, details: a.details, people: a.people,
-    thread: a.thread, link: a.link, reference: a.reference, amount: a.amount, currency: a.currency,
+    thread: a.thread, link: a.link, message_id: a.message_id, reference: a.reference, amount: a.amount, currency: a.currency,
     expires_on: resolveDate(a.expires_on),
   });
   if (!Object.keys(row).length) throw new Error("nothing to update");
@@ -216,7 +220,7 @@ async function updateRecord(a: Args) {
   return { updated: true, record: rest };
 }
 
-const REC_COLS = "id,title,type,occurred_on,area_id,summary,details,people,thread,link,reference,amount,currency,expires_on,seen_at";
+const REC_COLS = "id,title,type,occurred_on,area_id,summary,details,people,thread,link,message_id,reference,amount,currency,expires_on,seen_at";
 
 async function findRecords(a: Args) {
   const names = await areaNames();
@@ -345,6 +349,7 @@ const DATE = { type: "string", description: "YYYY-MM-DD, or today / tomorrow / y
 const AREA = { type: "string", description: "Area name (partial match ok, e.g. 'school'). Call list_areas if unsure." };
 const KIND = { type: "string", enum: ["todo", "waiting_on_me", "waiting_on_others"] };
 const OWNER = { type: "string", enum: ["Josh", "Miriam"] };
+const MSGID = { type: "string", description: "The email's internetMessageId, e.g. <abc123@mail.example.com> (from the Outlook search result). Lets Josh open it straight in Apple Mail. Always pass it for emails." };
 const RTYPE = { type: "string", enum: ["email", "document", "confirmation", "purchase", "appointment", "meeting", "note", "training"] };
 
 // deno-lint-ignore no-explicit-any
@@ -406,7 +411,9 @@ const TOOLS: { name: string; description: string; inputSchema: any; annotations?
         title: { type: "string" }, type: RTYPE, occurred_on: DATE, area: AREA,
         summary: { type: "string" }, details: { type: "string", description: "Longer text, e.g. a full meeting recap" },
         people: { type: "array", items: { type: "string" } }, thread: { type: "string", description: "Conversation/topic name to group related records" },
-        link: { type: "string" }, reference: { type: "string", description: "Order no., booking ref, etc." },
+        link: { type: "string", description: "Outlook webLink of the email" },
+        message_id: MSGID,
+        reference: { type: "string", description: "Order no., booking ref, etc." },
         amount: { type: "number" }, currency: { type: "string", description: "Default CHF" }, expires_on: DATE,
         mark_seen: { type: "boolean" },
       },
@@ -422,7 +429,7 @@ const TOOLS: { name: string; description: string; inputSchema: any; annotations?
       properties: {
         id: { type: "string" }, title: { type: "string" }, type: RTYPE, occurred_on: DATE, area: AREA,
         summary: { type: "string" }, details: { type: "string" }, people: { type: "array", items: { type: "string" } },
-        thread: { type: "string" }, link: { type: "string" }, reference: { type: "string" },
+        thread: { type: "string" }, link: { type: "string" }, message_id: MSGID, reference: { type: "string" },
         amount: { type: "number" }, currency: { type: "string" }, expires_on: DATE,
       },
       required: ["id"],
