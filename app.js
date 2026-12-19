@@ -4,7 +4,7 @@ import { html, render, useState, useEffect, useMemo, useCallback, useRef } from 
 const SUPABASE_URL = 'https://cuydvpajxdloezgeouhi.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_2-fuqrPGktM2MJUB0MV0RQ_oAWQtfEU';
 const MY_EMAIL = 'joshuatgrant@hotmail.co.uk';
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
@@ -87,7 +87,7 @@ const Icon = ({ d, size = 18 }) => html`<svg aria-hidden="true" width=${size} he
 const SEARCH = html`<circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path>`;
 const GEAR = html`<circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path>`;
 
-function StatsStrip({ stats, side }) {
+function StatsStrip({ stats, side, onOpen }) {
   if (!stats) return null;
   if (!stats.available) return html`<div class="card empty">${stats.refresh_error || 'No health data yet.'}</div>`;
   const cls = (m) => (m?.good === true ? 'good' : m?.good === false ? 'bad' : '');
@@ -95,7 +95,9 @@ function StatsStrip({ stats, side }) {
   const cell = (label, value, sub, c) => html`<div><div class="l">${label}</div><div class="v">${value ?? '–'}</div><div class=${'d ' + (c || '')}>${sub}</div></div>`;
   const { sleep, hrv, resting_hr: rhr, form, weight } = stats;
   const w = weight ? (weight.change_7d == null ? '' : `${weight.change_7d > 0 ? '+' : weight.change_7d < 0 ? '−' : ''}${Math.abs(weight.change_7d)}/wk`) : '';
-  return html`<div class="card stats" title=${'Compared with your 7-day average · updated ' + (stats.fetched_at ? new Date(stats.fetched_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '')}>
+  return html`<div class="card stats" role=${onOpen ? 'button' : null} tabindex=${onOpen ? 0 : null} style=${onOpen ? 'cursor:pointer' : null}
+    onClick=${onOpen || null} onKeyDown=${onOpen ? (e) => (e.key === 'Enter' ? onOpen() : null) : null}
+    aria-label=${onOpen ? 'Health stats, open overview' : null} title=${'Compared with your 7-day average · updated ' + (stats.fetched_at ? new Date(stats.fetched_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '')}>
     ${cell('Sleep', sleep ? sleep.value + 'h' : null, sleep?.avg7 != null ? `${arrow(sleep)} ${sleep.avg7}` : '', cls(sleep))}
     ${cell('HRV', hrv?.value, hrv?.avg7 != null ? `${arrow(hrv)} ${Math.round(hrv.avg7)}` : '', cls(hrv))}
     ${cell('Rest HR', rhr?.value, rhr?.avg7 != null ? `${arrow(rhr)} ${Math.round(rhr.avg7)}` : '', cls(rhr))}
@@ -166,7 +168,7 @@ function TodayList({ data, stats, selected, open, act, showStats, wide }) {
       <div><div class="date">${dateLabel}</div><h1>Today</h1></div>
       ${!wide ? html`<button class="iconbtn" aria-label="Settings" onClick=${() => open({ kind: 'settings' })}><${Icon} d=${GEAR} /></button>` : null}
     </div>
-    ${showStats ? html`<${StatsStrip} stats=${stats} />` : null}
+    ${showStats ? html`<${StatsStrip} stats=${stats} onOpen=${() => open({ kind: 'home' })} />` : null}
     <${Section} title="Know right now">
       ${know.length ? know : html`<div class="empty">Nothing special today.</div>`}
     </${Section}>
@@ -199,7 +201,7 @@ function AreasList({ data, openArea }) {
       ${data.areas.filter((a) => !a.archived).map((a) => {
         const n = data.tasks.filter((t) => t.area_id === a.id).length;
         return html`<div class="row" role="button" tabindex="0" onClick=${() => openArea(a.id)} onKeyDown=${(e) => (e.key === 'Enter' ? openArea(a.id) : null)}>
-          <span class="t">${a.name}</span><span class="m">${n ? plural(n, 'open') : ''}</span></div>`;
+          <span class="t">${a.name}</span><span class="m">${n ? `${n} open` : ''}</span></div>`;
       })}
     </div>
   </div>`;
@@ -366,8 +368,135 @@ function Settings({ theme, setTheme, email }) {
   </div>`;
 }
 
+// ---------- Home dashboard (right pane when nothing is selected) ----------
+function Spark({ series, color = 'var(--accent)', h = 64 }) {
+  // series: [{ vals: [number|null], color, dashed }]
+  const all = series.flatMap((s) => s.vals).filter((v) => v != null);
+  if (all.length < 2) return html`<div class="muted" style="font-size:12px;height:${h}px">Not enough data yet.</div>`;
+  const min = Math.min(...all), max = Math.max(...all), pad = (max - min) * 0.12 || 1;
+  const lo = min - pad, hi = max + pad, W = 300, n = series[0].vals.length;
+  const x = (i) => (n === 1 ? W / 2 : (i / (n - 1)) * W);
+  const y = (v) => h - ((v - lo) / (hi - lo)) * h;
+  const path = (vals) => {
+    let d = '', pen = false;
+    vals.forEach((v, i) => { if (v == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)} `; pen = true; });
+    return d;
+  };
+  return html`<svg viewBox=${`0 0 ${W} ${h}`} preserveAspectRatio="none" width="100%" height=${h} aria-hidden="true" style="display:block;overflow:visible">
+    ${series.map((s) => html`<path d=${path(s.vals)} fill="none" stroke=${s.color || color} stroke-width=${s.dashed ? 1.5 : 2}
+      stroke-dasharray=${s.dashed ? '4 4' : null} vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round" />`)}
+  </svg>`;
+}
+const rolling = (vals, k = 7) => vals.map((_, i) => {
+  const w = vals.slice(Math.max(0, i - k + 1), i + 1).filter((v) => v != null);
+  return w.length ? w.reduce((a, b) => a + b, 0) / w.length : null;
+});
+const num = (v) => (v == null ? null : Number(v));
+const r1 = (v) => (v == null ? '–' : Math.round(v * 10) / 10);
+
+function HealthCard({ title, unit, vals, dates, betterHigh }) {
+  const last = [...vals].reverse().find((v) => v != null);
+  const avg = rolling(vals);
+  const a7 = avg[avg.length - 1];
+  const tone = last == null || a7 == null || Math.abs(last - a7) < Math.max(0.03 * Math.abs(a7), 0.05) || betterHigh == null
+    ? '' : (last > a7) === betterHigh ? 'var(--good)' : 'var(--warn)';
+  return html`<div class="card" style="padding:12px 14px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
+      <span class="muted" style="font-size:12px;font-weight:600">${title}</span>
+      <span style="font-size:20px;font-weight:700;color:${tone || 'var(--text)'}">${r1(last)}<span class="muted" style="font-size:12px;font-weight:500"> ${unit}</span></span>
+    </div>
+    <div class="muted" style="font-size:12px;margin:2px 0 8px">7-day avg ${r1(a7)} · 30 days</div>
+    <${Spark} series=${[{ vals, color: 'var(--accent)' }, { vals: avg, color: 'var(--faint)', dashed: true }]} />
+    <div class="muted" style="display:flex;justify-content:space-between;font-size:11px;margin-top:4px"><span>${dayMonth(dates[0])}</span><span>${dayMonth(dates[dates.length - 1])}</span></div>
+  </div>`;
+}
+
+function Home({ data, open, version, showArea }) {
+  const [stats, setStats] = useState(null);
+  const [recs, setRecs] = useState([]);
+  const t = today();
+  useEffect(() => {
+    let live = true;
+    Promise.all([
+      sb.from('daily_stats').select('date,sleep_h,hrv,resting_hr,weight,ctl,atl').gte('date', addDays(t, -29)).lte('date', t).order('date'),
+      sb.from('records').select('id,title,type,occurred_on,expires_on,area_id')
+        .or(`and(occurred_on.gte.${t},occurred_on.lte.${addDays(t, 90)},type.in.(appointment,training)),and(expires_on.gte.${t},expires_on.lte.${addDays(t, 6)})`),
+    ]).then(([s, r]) => { if (live) { setStats(s.data ?? []); setRecs(r.data ?? []); } });
+    return () => { live = false; };
+  }, [version]);
+
+  // this week
+  const days = [...Array(7)].map((_, i) => addDays(t, i));
+  const itemsFor = (d) => [
+    ...recs.filter((r) => r.occurred_on === d && (r.type === 'appointment' || r.type === 'training'))
+      .map((r) => ({ key: 'r' + r.id, label: r.title, tag: TYPE[r.type], go: () => open({ kind: 'record', id: r.id }) })),
+    ...data.tasks.filter((x) => x.due_date === d).sort((a, b) => a.kind.localeCompare(b.kind))
+      .map((x) => ({ key: 't' + x.id, label: x.title, tag: x.kind === 'waiting_on_others' ? 'Reply due' : x.kind === 'waiting_on_me' ? 'Decide' : 'Due', go: () => open({ kind: 'task', id: x.id }) })),
+    ...recs.filter((r) => r.expires_on === d).map((r) => ({ key: 'e' + r.id, label: r.title, tag: 'Renews', go: () => open({ kind: 'record', id: r.id }) })),
+  ];
+  // health
+  const series = useMemo(() => {
+    if (!stats) return null;
+    const map = new Map(stats.map((s) => [s.date, s]));
+    const dates = [...Array(30)].map((_, i) => addDays(t, i - 29));
+    const col = (k) => dates.map((d) => num(map.get(d)?.[k]));
+    return { dates, sleep: col('sleep_h'), hrv: col('hrv'), rhr: col('resting_hr'), weight: col('weight'), ctl: col('ctl'), atl: col('atl') };
+  }, [stats]);
+  // areas worth a look
+  const areas = data.areas.filter((a) => !a.archived).map((a) => ({ ...a, open: data.tasks.filter((x) => x.area_id === a.id).length }))
+    .filter((a) => a.open > 0);
+  const upcoming = recs.filter((r) => r.occurred_on > addDays(t, 6) && r.type === 'appointment').sort((a, b) => a.occurred_on.localeCompare(b.occurred_on));
+
+  return html`<div>
+    <h2 style="margin-top:0">Overview</h2>
+
+    <h2 class="sec">This week</h2>
+    <div class="card">
+      ${days.map((d, i) => {
+        const items = itemsFor(d);
+        return html`<div class="row" style="align-items:flex-start;cursor:default">
+          <span style="width:62px;flex:none;font-weight:600;font-size:13px">${i === 0 ? 'Today' : fmt(d, { weekday: 'short' })} <span class="muted" style="font-weight:500">${fmt(d, { day: 'numeric' })}</span></span>
+          <span class="t" style="display:flex;flex-direction:column;gap:4px">
+            ${items.length ? items.map((it) => html`<button key=${it.key} onClick=${it.go} style="background:none;border:none;padding:0;text-align:left;cursor:pointer;font-size:14px">
+              <span class="muted" style="font-size:12px">${it.tag} · </span>${it.label}</button>`) : html`<span class="muted" style="font-size:14px">—</span>`}
+          </span>
+        </div>`;
+      })}
+    </div>
+
+    <h2 class="sec">Health</h2>
+    ${series == null ? html`<div class="card empty">Loading…</div>` : html`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px">
+      <${HealthCard} title="Sleep" unit="h" vals=${series.sleep} dates=${series.dates} betterHigh=${true} />
+      <${HealthCard} title="HRV" unit="ms" vals=${series.hrv} dates=${series.dates} betterHigh=${true} />
+      <${HealthCard} title="Resting HR" unit="bpm" vals=${series.rhr} dates=${series.dates} betterHigh=${false} />
+      <${HealthCard} title="Weight" unit="kg" vals=${series.weight} dates=${series.dates} betterHigh=${false} />
+      <div class="card" style="padding:12px 14px">
+        <div style="display:flex;justify-content:space-between;align-items:baseline">
+          <span class="muted" style="font-size:12px;font-weight:600">Fitness vs fatigue</span>
+          <span style="font-size:13px"><span style="color:var(--accent)">fit ${r1([...series.ctl].reverse().find((v) => v != null))}</span> · <span style="color:var(--warn)">fat ${r1([...series.atl].reverse().find((v) => v != null))}</span></span>
+        </div>
+        <div class="muted" style="font-size:12px;margin:2px 0 8px">Form = fitness − fatigue</div>
+        <${Spark} series=${[{ vals: series.ctl, color: 'var(--accent)' }, { vals: series.atl, color: 'var(--warn)' }]} />
+        <div class="muted" style="display:flex;justify-content:space-between;font-size:11px;margin-top:4px"><span>${dayMonth(series.dates[0])}</span><span>${dayMonth(series.dates[29])}</span></div>
+      </div>
+    </div>`}
+
+    ${areas.length ? html`<h2 class="sec">Areas</h2>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px">
+        ${areas.map((a) => html`<button key=${a.id} class="card" onClick=${() => showArea && showArea(a.id)} style="padding:12px 14px;text-align:left;cursor:pointer">
+          <div style="display:flex;justify-content:space-between;gap:8px"><span style="font-weight:600">${a.name}</span><span class="muted" style="font-size:12px">${`${a.open} open`}</span></div>
+          ${a.status_note ? html`<div class="muted" style="font-size:13px;margin-top:6px;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden">${a.status_note}</div>` : null}
+        </button>`)}
+      </div>` : null}
+
+    ${upcoming.length ? html`<h2 class="sec">Coming up</h2><div class="card">
+      ${upcoming.map((r) => html`<${RecRow} key=${r.id} rec=${r} meta=${`in ${plural(diffDays(t, r.occurred_on), 'day')}`} onOpen=${() => open({ kind: 'record', id: r.id })} />`)}
+    </div>` : null}
+  </div>`;
+}
+
 function Detail({ sel, ...p }) {
-  if (!sel) return html`<div class="muted" style="padding-top:40px;text-align:center">Pick something on the left.</div>`;
+  if (!sel || sel.kind === 'home') return html`<${Home} ...${p} />`;
   if (sel.kind === 'task') return html`<${TaskDetail} id=${sel.id} ...${p} />`;
   if (sel.kind === 'record') return html`<${RecordDetail} id=${sel.id} ...${p} />`;
   if (sel.kind === 'settings') return html`<${Settings} ...${p} />`;
@@ -500,8 +629,8 @@ function App({ session }) {
 
   const open = (s) => setSel(s);
   const common = { data, selected: sel, open, act, version };
-  const detailProps = { ...common, theme, setTheme, email: session.user.email };
-  const showArea = (id) => { setAreaId(id); setTab('areas'); };
+  const showArea = (id) => { setAreaId(id); setTab('areas'); setSel(null); };
+  const detailProps = { ...common, theme, setTheme, email: session.user.email, showArea };
 
   const listContent = () => {
     if (tab === 'search') return html`<${SearchPanel} ...${common} autoFocus=${layout === 'one'} initial=${layout === 'three' ? query : undefined} hideBox=${layout === 'three'} />`;
@@ -546,7 +675,7 @@ function App({ session }) {
     </div>
     <div class="cols wide">
       <nav class="sidebar" aria-label="Areas">
-        <button class=${'nav' + (tab === 'today' ? ' on' : '')} onClick=${() => { setTab('today'); setQuery(''); }}><span>Today</span></button>
+        <button class=${'nav' + (tab === 'today' ? ' on' : '')} onClick=${() => { setTab('today'); setQuery(''); setSel(null); }}><span>Today</span></button>
         <div class="navlabel">Areas</div>
         ${data.areas.filter((a) => !a.archived).map((a) => {
           const n = data.tasks.filter((t) => t.area_id === a.id).length;
@@ -554,7 +683,7 @@ function App({ session }) {
             <span>${a.name}</span><span class="c">${n || ''}</span></button>`;
         })}
         <div style="margin-top:auto;padding-top:14px;display:flex;flex-direction:column;gap:8px">
-          <${StatsStrip} stats=${stats} side />
+          <${StatsStrip} stats=${stats} side onOpen=${() => open({ kind: 'home' })} />
           <button class=${'nav' + (sel?.kind === 'settings' ? ' on' : '')} onClick=${() => open({ kind: 'settings' })}><span>Settings</span></button>
         </div>
       </nav>
