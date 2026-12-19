@@ -29,6 +29,17 @@
 <div id="app"></div>
 <script type="module" src="app.js"></script>
 <script>
+  // iOS sometimes reports the wrong height on first launch of a home-screen app; measure the real one
+  (function () {
+    function fit() { document.documentElement.style.setProperty('--app-h', window.innerHeight + 'px'); }
+    fit();
+    [50, 250, 600, 1200].forEach(function (t) { setTimeout(fit, t); });
+    window.addEventListener('resize', fit);
+    window.addEventListener('orientationchange', function () { setTimeout(fit, 300); });
+    window.addEventListener('pageshow', fit);
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') fit(); });
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+  })();
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
       document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') reg.update(); });
