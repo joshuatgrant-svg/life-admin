@@ -4,7 +4,7 @@ import { html, render, useState, useEffect, useMemo, useCallback, useRef } from 
 const SUPABASE_URL = 'https://cuydvpajxdloezgeouhi.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_2-fuqrPGktM2MJUB0MV0RQ_oAWQtfEU';
 const MY_EMAIL = 'joshuatgrant@hotmail.co.uk';
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
@@ -420,7 +420,7 @@ function Home({ data, open, version, showArea }) {
     Promise.all([
       sb.from('daily_stats').select('date,sleep_h,hrv,resting_hr,weight,ctl,atl').gte('date', addDays(t, -29)).lte('date', t).order('date'),
       sb.from('records').select('id,title,type,occurred_on,expires_on,area_id')
-        .or(`and(occurred_on.gte.${t},occurred_on.lte.${addDays(t, 90)},type.in.(appointment,training)),and(expires_on.gte.${t},expires_on.lte.${addDays(t, 6)})`),
+        .or(`and(occurred_on.gte.${t},occurred_on.lte.${addDays(t, 200)},type.in.(appointment,training)),and(expires_on.gte.${t},expires_on.lte.${addDays(t, 6)})`),
     ]).then(([s, r]) => { if (live) { setStats(s.data ?? []); setRecs(r.data ?? []); } });
     return () => { live = false; };
   }, [version]);
@@ -445,7 +445,7 @@ function Home({ data, open, version, showArea }) {
   // areas worth a look
   const areas = data.areas.filter((a) => !a.archived).map((a) => ({ ...a, open: data.tasks.filter((x) => x.area_id === a.id).length }))
     .filter((a) => a.open > 0);
-  const upcoming = recs.filter((r) => r.occurred_on > addDays(t, 6) && r.type === 'appointment').sort((a, b) => a.occurred_on.localeCompare(b.occurred_on));
+  const upcoming = recs.filter((r) => r.occurred_on > addDays(t, 6) && r.type === 'appointment').sort((a, b) => a.occurred_on.localeCompare(b.occurred_on)).slice(0, 6);
 
   return html`<div>
     <h2 style="margin-top:0">Overview</h2>

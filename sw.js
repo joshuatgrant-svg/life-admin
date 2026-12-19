@@ -1,6 +1,6 @@
 // Network-first for the app's own files (so updates arrive immediately), cache as offline fallback.
 // Supabase calls are cross-origin and are never touched.
-const CACHE = 'life-admin-v3';
+const CACHE = 'life-admin-v4';
 const SHELL = ['./', 'index.html', 'app.js', 'app.css', 'manifest.webmanifest', 'vendor/preact-htm.js', 'vendor/supabase.js', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
