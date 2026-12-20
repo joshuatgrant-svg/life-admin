@@ -4,7 +4,7 @@ import { html, render, useState, useEffect, useMemo, useCallback, useRef } from 
 const SUPABASE_URL = 'https://cuydvpajxdloezgeouhi.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_2-fuqrPGktM2MJUB0MV0RQ_oAWQtfEU';
 const MY_EMAIL = 'joshuatgrant@hotmail.co.uk';
-const VERSION = '1.2.2';
+const VERSION = '1.2.3';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
@@ -55,7 +55,11 @@ async function loadToday() {
       .order('expires_on'),
   ]);
   for (const r of rs) if (r.error) throw r.error;
-  const [areas, tasks, unseen, dated, expiring] = rs.map((r) => r.data);
+  const [areas, allTasks, unseen, dated, expiring] = rs.map((r) => r.data);
+  // subscriptions/memberships stay out of the way until they're within a month
+  const subs = new Set(areas.filter((a) => /subscription|membership/i.test(a.name)).map((a) => a.id));
+  const soon = addDays(t, 30);
+  const tasks = allTasks.filter((x) => !(subs.has(x.area_id) && x.due_date && x.due_date > soon));
   return { date: t, areas, tasks, unseen, dated, expiring, at: Date.now() };
 }
 

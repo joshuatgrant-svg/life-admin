@@ -9,7 +9,7 @@ const db = createClient(
   { auth: { persistSession: false } },
 );
 
-const SERVER = { name: "life-admin", version: "1.2.0" };
+const SERVER = { name: "life-admin", version: "1.2.1" };
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const TZ = "Europe/Zurich";
 
@@ -99,7 +99,9 @@ async function getToday(_a: Args) {
   ]);
   for (const r of [tasksR, unseenR, todayR, expR]) if (r.error) throw r.error;
 
-  const tasks = named(tasksR.data!, names);
+  // subscriptions/memberships stay hidden until they're within a month
+  const subAreas = new Set([...names.entries()].filter(([, n]) => /subscription|membership/i.test(String(n))).map(([id]) => id));
+  const tasks = named(tasksR.data!.filter((x: Args) => !(subAreas.has(x.area_id) && x.due_date && x.due_date > month)), names);
   const byDue = (a: Args, b: Args) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999");
   const todos = tasks.filter((x) => x.kind === "todo");
   const exp = named(expR.data!, names);
