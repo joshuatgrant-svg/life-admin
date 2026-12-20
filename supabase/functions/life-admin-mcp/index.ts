@@ -9,7 +9,7 @@ const db = createClient(
   { auth: { persistSession: false } },
 );
 
-const SERVER = { name: "life-admin", version: "1.2.1" };
+const SERVER = { name: "life-admin", version: "1.3.0" };
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const TZ = "Europe/Zurich";
 
@@ -89,7 +89,7 @@ async function getToday(_a: Args) {
   const t = today(), week = addDays(t, 7), month = addDays(t, 30);
   const names = await areaNames();
   const [tasksR, unseenR, todayR, expR] = await Promise.all([
-    db.from("tasks").select("id,title,kind,owner,waiting_on,due_date,area_id,notes,created_at").is("done_at", null),
+    db.from("tasks").select("id,title,kind,owner,waiting_on,due_date,deadline,asked_on,area_id,notes,created_at").is("done_at", null),
     db.from("records").select("id,title,type,occurred_on,area_id,summary,link,created_at")
       .is("seen_at", null).neq("type", "training").order("created_at", { ascending: false }).limit(40),
     db.from("records").select("id,title,type,occurred_on,area_id,summary")
@@ -150,6 +150,7 @@ async function addTask(a: Args) {
   if (dup && dup.length) return { already_exists: true, task: dup[0] };
   const row = clean({
     title: a.title, kind, owner: a.owner, waiting_on: a.waiting_on, due_date: due,
+    deadline: resolveDate(a.deadline), asked_on: resolveDate(a.asked_on) ?? (kind === "waiting_on_others" ? today() : undefined),
     area_id: await areaId(a.area), notes: a.notes, source_record_id: a.source_record_id,
   });
   const { data, error } = await db.from("tasks").insert(row).select().single();
@@ -161,7 +162,8 @@ async function updateTask(a: Args) {
   if (!a.id) throw new Error("id is required");
   const row: Args = clean({
     title: a.title, kind: a.kind, owner: a.owner, waiting_on: a.waiting_on,
-    due_date: resolveDate(a.due_date), area_id: await areaId(a.area), notes: a.notes,
+    due_date: resolveDate(a.due_date), deadline: resolveDate(a.deadline), asked_on: resolveDate(a.asked_on),
+    area_id: await areaId(a.area), notes: a.notes,
     source_record_id: a.source_record_id,
   });
   if (a.done === true) row.done_at = new Date().toISOString();
@@ -374,6 +376,8 @@ const TOOLS: { name: string; description: string; inputSchema: any; annotations?
         title: { type: "string" }, kind: KIND, owner: OWNER,
         waiting_on: { type: "string", description: "Who we're waiting on (for waiting_on_others)" },
         due_date: DATE, area: AREA, notes: { type: "string" },
+        deadline: { ...DATE, description: "Hard deadline that costs something if missed (e.g. cancel-by date); due_date stays the reminder" },
+        asked_on: { ...DATE, description: "waiting_on_others: day we asked (defaults to today)" },
         source_record_id: { type: "string", description: "Record (e.g. email) this task came from" },
       },
       required: ["title"],
@@ -388,6 +392,7 @@ const TOOLS: { name: string; description: string; inputSchema: any; annotations?
       properties: {
         id: { type: "string" }, done: { type: "boolean" }, title: { type: "string" }, kind: KIND, owner: OWNER,
         waiting_on: { type: "string" }, due_date: DATE, area: AREA, notes: { type: "string" }, source_record_id: { type: "string" },
+        deadline: DATE, asked_on: DATE,
       },
       required: ["id"],
     },

@@ -4,7 +4,7 @@ import { html, render, useState, useEffect, useMemo, useCallback, useRef } from 
 const SUPABASE_URL = 'https://cuydvpajxdloezgeouhi.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_2-fuqrPGktM2MJUB0MV0RQ_oAWQtfEU';
 const MY_EMAIL = 'joshuatgrant@hotmail.co.uk';
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
@@ -51,7 +51,7 @@ async function loadToday() {
     sb.from('records').select('id,title,type,occurred_on,area_id,summary,created_at').is('seen_at', null).neq('type', 'training')
       .order('created_at', { ascending: false }).limit(40),
     sb.from('records').select('id,title,type,occurred_on,area_id,summary').in('type', ['appointment', 'training']).eq('occurred_on', t),
-    sb.from('records').select('id,title,type,expires_on,area_id').not('expires_on', 'is', null).gte('expires_on', t).lte('expires_on', addDays(t, 30))
+    sb.from('records').select('id,title,type,expires_on,area_id,amount,currency').not('expires_on', 'is', null).gte('expires_on', t).lte('expires_on', addDays(t, 30))
       .order('expires_on'),
   ]);
   for (const r of rs) if (r.error) throw r.error;
@@ -104,113 +104,216 @@ const Icon = ({ d, size = 18 }) => html`<svg aria-hidden="true" width=${size} he
 const SEARCH = html`<circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path>`;
 const GEAR = html`<circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path>`;
 
-function StatsStrip({ stats, side, onOpen }) {
-  if (!stats) return null;
-  if (!stats.available) return html`<div class="card empty">${stats.refresh_error || 'No health data yet.'}</div>`;
-  const cls = (m) => (m?.good === true ? 'good' : m?.good === false ? 'bad' : '');
-  const arrow = (m) => (m?.trend === 'up' ? '↑' : m?.trend === 'down' ? '↓' : '→');
-  const cell = (label, value, sub, c) => html`<div><div class="l">${label}</div><div class="v">${value ?? '–'}</div><div class=${'d ' + (c || '')}>${sub}</div></div>`;
-  const { sleep, hrv, resting_hr: rhr, form, weight } = stats;
-  const w = weight ? (weight.change_7d == null ? '' : `${weight.change_7d > 0 ? '+' : weight.change_7d < 0 ? '−' : ''}${Math.abs(weight.change_7d)}/wk`) : '';
-  return html`<div class="card stats" role=${onOpen ? 'button' : null} tabindex=${onOpen ? 0 : null} style=${onOpen ? 'cursor:pointer' : null}
-    onClick=${onOpen || null} onKeyDown=${onOpen ? (e) => (e.key === 'Enter' ? onOpen() : null) : null}
-    aria-label=${onOpen ? 'Health stats, open overview' : null} title=${'Compared with your 7-day average · updated ' + (stats.fetched_at ? new Date(stats.fetched_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '')}>
-    ${cell('Sleep', sleep ? sleep.value + 'h' : null, sleep?.avg7 != null ? `${arrow(sleep)} ${sleep.avg7}` : '', cls(sleep))}
-    ${cell('HRV', hrv?.value, hrv?.avg7 != null ? `${arrow(hrv)} ${Math.round(hrv.avg7)}` : '', cls(hrv))}
-    ${cell('Rest HR', rhr?.value, rhr?.avg7 != null ? `${arrow(rhr)} ${Math.round(rhr.avg7)}` : '', cls(rhr))}
-    ${cell('Form', form ? String(form.value).replace('-', '−') : null, form ? `fit ${Math.round(form.fitness)}` : '')}
-    ${side
-      ? html`<div style="grid-column: span 1">${cell('Weight', weight?.value, w, weight?.trend === 'down' ? 'good' : weight?.trend === 'up' ? 'bad' : '')}</div>`
-      : cell('Weight', weight?.value, w, weight?.trend === 'down' ? 'good' : weight?.trend === 'up' ? 'bad' : '')}
-  </div>`;
+// area colours: a quiet dot per area so they're easy to tell apart
+const AREA_COLORS = ['#3D6FB6', '#9A7414', '#6B4FA0', '#2E8B57', '#B4547A', '#2C8C99', '#8A6A3A', '#5A64C8', '#A3503A', '#4E8A2E'];
+const areaColor = (areas, id) => { const i = areas.findIndex((a) => a.id === id); return i < 0 ? 'var(--faint)' : AREA_COLORS[i % AREA_COLORS.length]; };
+const initial = (o) => (o || 'J').trim().charAt(0).toUpperCase();
+const onEnter = (f) => (e) => (e.key === 'Enter' && e.target === e.currentTarget ? f() : null);
+const tssOf = (r) => { const m = /TSS\s*(\d+)/i.exec(r.summary || ''); return m ? Number(m[1]) : null; };
+const splitTitle = (title) => { const m = /^(.*?)\s*\(([^)]*)\)\s*$/.exec(title); return m ? [m[1], m[2]] : [title, '']; };
+
+function chaserUrl(task) {
+  const asked = task.asked_on || task.created_at?.slice(0, 10);
+  return claudeUrl(`Life Admin: draft a chaser. We're still waiting on ${task.waiting_on || 'someone'} about "${task.title}".
+Asked on ${asked ? longDate(asked) : 'unknown'}; we expected an answer by ${task.due_date ? longDate(task.due_date) : 'now'}.${task.notes ? `\nContext: ${task.notes}` : ''}
+${task.owner === 'Miriam' ? 'Miriam sent the original from her own account, so it probably isn\'t in my mailbox: write the email text here for her to send.' : 'Find the original thread in my Outlook (joshuatgrant@hotmail.co.uk) and create a reply draft only. Never send it.'}
+Keep it short, friendly and in the language of the original (German if unsure). Then show me the draft.`);
 }
 
-function TaskRow({ task, sel, onOpen, onTick, areaName, showArea }) {
+function TaskRow({ task, sel, onOpen, onTick, areaName, color, showArea = true }) {
   const t = today();
-  let meta = '', late = false;
-  if (task.kind === 'waiting_on_others') {
-    if (task.due_date && task.due_date < t) { late = true; meta = `${plural(diffDays(task.due_date, t), 'day')} late`; } else meta = task.due_date ? `by ${dayMonth(task.due_date)}` : '';
-  } else if (task.due_date) {
+  let main = '', late = false;
+  if (task.due_date) {
     late = task.due_date < t;
-    meta = late ? `${plural(diffDays(task.due_date, t), 'day')} overdue` : when(task.due_date);
-  } else meta = 'anytime';
-  const sub = [task.owner === 'Miriam' ? 'Miriam' : null, task.waiting_on, showArea ? areaName : null].filter(Boolean).join(' · ');
-  return html`<div class=${'row' + (sel ? ' sel' : '')} role="button" tabindex="0" onClick=${onOpen} onKeyDown=${(e) => (e.key === 'Enter' ? onOpen() : null)}>
-    ${task.kind !== 'waiting_on_others' && onTick
-      ? html`<button class="tick" aria-label=${'Mark done: ' + task.title} onClick=${(e) => { e.stopPropagation(); onTick(); }}></button>`
-      : null}
-    <span class="t">${task.title}${sub ? html`<span class="sub">${sub}</span>` : null}</span>
-    <span class=${'m' + (late ? ' late' : '')}>${meta}</span>
+    main = late ? `${plural(diffDays(task.due_date, t), 'day')} overdue` : task.kind === 'waiting_on_me' ? `by ${when(task.due_date)}` : when(task.due_date);
+  } else main = 'anytime';
+  const dl = task.deadline ? (task.deadline < t ? `missed ${dayMonth(task.deadline)}` : `deadline ${dayMonth(task.deadline)}`) : null;
+  const sub = [task.owner === 'Miriam' ? 'Miriam' : null, task.waiting_on, showArea ? areaName : null].filter(Boolean).join(', ');
+  return html`<div class=${'row' + (sel ? ' sel' : '')} role="button" tabindex="0" onClick=${onOpen} onKeyDown=${onEnter(onOpen)}>
+    ${onTick ? html`<button class="tick" aria-label=${'Mark done: ' + task.title} onClick=${(e) => { e.stopPropagation(); onTick(); }}></button>` : null}
+    <span class="t"><span class="tt">${task.title}</span>${sub ? html`<span class="sub">${showArea && areaName ? html`<span class="dot" style=${'background:' + color}></span>` : null}${sub}</span>` : null}</span>
+    <span class="m"><b class=${late ? 'late' : ''}>${main}</b>${dl ? html`<span class="late">${dl}</span>` : null}</span>
   </div>`;
 }
 
-function RecRow({ rec, sel, onOpen, meta, areaName }) {
-  return html`<div class=${'row' + (sel ? ' sel' : '')} role="button" tabindex="0" onClick=${onOpen} onKeyDown=${(e) => (e.key === 'Enter' ? onOpen() : null)}>
-    <span class="t">${rec.title}${rec.snippet && rec.snippet.includes('[[') ? html`<${Snip} text=${rec.snippet} />` : null}${areaName ? html`<span class="sub">${areaName}</span>` : null}</span>
+function WaitRow({ task, sel, onOpen }) {
+  const t = today();
+  const asked = task.asked_on || task.created_at?.slice(0, 10) || t;
+  const exp = task.due_date;
+  const total = exp ? Math.max(1, diffDays(asked, exp)) : 7;
+  const gone = diffDays(asked, t);
+  const over = exp && exp < t;
+  const left = exp ? diffDays(t, exp) : null;
+  const soon = !over && left != null && left <= 1;
+  const pct = Math.max(4, Math.min(100, Math.round((gone / total) * 100)));
+  const by = over ? `${plural(-left, 'day')} late` : left === 0 ? 'today' : left === 1 ? 'tomorrow' : exp ? `by ${dayMonth(exp)}` : '';
+  return html`<div class=${'row wait' + (sel ? ' sel' : '')} role="button" tabindex="0" onClick=${onOpen} onKeyDown=${onEnter(onOpen)}>
+    <span class=${'who' + (task.owner === 'Miriam' ? '' : ' j')} title=${task.owner} aria-label=${task.owner}>${initial(task.owner)}</span>
+    <span class="t">
+      <span class="top"><span class="tt">${task.title}</span><span class=${'by' + (over ? ' late' : '')} style=${soon ? 'color:var(--text);font-weight:700' : null}>${by}</span></span>
+      <span class="sub">${[task.waiting_on, `asked ${dayMonth(asked)}`].filter(Boolean).join(', ')}</span>
+      <span class=${'bar' + (over ? ' over' : soon ? ' soon' : '')} role="img" aria-label=${over ? 'Late' : `${pct}% of the waiting time used`}><i style=${'width:' + pct + '%'}></i></span>
+      ${over ? html`<a class="chase" href=${chaserUrl(task)} target="_blank" rel="noopener" onClick=${(e) => e.stopPropagation()}>Draft a chaser</a>` : null}
+    </span>
+  </div>`;
+}
+
+function RecRow({ rec, sel, onOpen, meta, areaName, color }) {
+  return html`<div class=${'row' + (sel ? ' sel' : '')} role="button" tabindex="0" onClick=${onOpen} onKeyDown=${onEnter(onOpen)}>
+    <span class="t"><span class="tt">${rec.title}</span>${rec.snippet && rec.snippet.includes('[[') ? html`<${Snip} text=${rec.snippet} />` : null}${areaName ? html`<span class="sub">${color ? html`<span class="dot" style=${'background:' + color}></span>` : null}${areaName}</span>` : null}</span>
     <span class="m">${meta ?? dayMonth(rec.occurred_on)}</span>
   </div>`;
 }
 
-const Section = ({ title, children, right }) => html`<div>
-  <div class="head"><h2 class="sec">${title}</h2>${right || null}</div>
-  <div class="card">${children}</div>
-</div>`;
+const Section = ({ title, n, children, right }) => html`<section>
+  <div class="head"><h2 class="sec">${title}${n != null && n !== '' ? html`<span class="n">${n}</span>` : null}</h2>${right || null}</div>
+  <div class="rows">${children}</div>
+</section>`;
+
+// ---------- body check ----------
+function Verdict({ stats, training, onOpen }) {
+  if (!stats) return null;
+  if (!stats.available) return html`<div class="verdict empty">${stats.refresh_error || 'No health data yet.'}</div>`;
+  const { sleep, hrv, resting_hr: rhr, form, weight } = stats;
+  const bad = [sleep, hrv, rhr].filter((m) => m?.good === false).length;
+  const heavy = form && form.value < -20;
+  const say = bad >= 2 || heavy
+    ? `Recovery's a bit low. ${training ? 'Take the easy option today.' : 'Go easy today.'}`
+    : bad === 1 ? 'Mostly fine. One number is off, so keep it steady.'
+      : training ? 'Looking good. Train as planned.' : 'Looking good.';
+  const cls = (m) => (m?.good === true ? 'good' : m?.good === false ? 'bad' : '');
+  const cell = (v, label, sub, c) => html`<span><b class=${c || ''}>${v ?? '–'}</b>${label}${sub ? html`<br />${sub}` : null}</span>`;
+  const wk = weight?.change_7d;
+  return html`<button class="verdict" onClick=${onOpen} aria-label=${say + ' Open health overview'}>
+    <span class="say">${say}</span>
+    <span class="nums" style="grid-template-columns:repeat(5,minmax(0,1fr))">
+      ${cell(hrv?.value, 'HRV', hrv?.avg7 != null ? `avg ${Math.round(hrv.avg7)}` : '', cls(hrv))}
+      ${cell(rhr?.value, 'Rest HR', rhr?.avg7 != null ? `avg ${Math.round(rhr.avg7)}` : '', cls(rhr))}
+      ${cell(sleep ? sleep.value + 'h' : null, 'Sleep', sleep?.avg7 != null ? `avg ${sleep.avg7}` : '', cls(sleep))}
+      ${cell(form ? String(form.value).replace('-', '−') : null, 'Form', form ? `fit ${Math.round(form.fitness)}` : '')}
+      ${cell(weight?.value, 'Weight', wk == null ? '' : `${wk > 0 ? '+' : wk < 0 ? '−' : ''}${Math.abs(wk)}/wk`, weight?.trend === 'down' ? 'good' : weight?.trend === 'up' ? 'bad' : '')}
+    </span>
+  </button>`;
+}
+
+function Training({ items, open }) {
+  if (!items.length) return null;
+  const withTss = items.map((r) => ({ r, tss: tssOf(r) }));
+  const opt = ({ r, tss }, easy) => {
+    const [name, dur] = splitTitle(r.title);
+    return html`<button key=${r.id} class=${'opt' + (easy ? ' easy' : '')} onClick=${() => open({ kind: 'record', id: r.id })}>
+      <span class="k">${easy ? 'Easier' : ''}${easy && tss != null ? ', ' : ''}${tss != null ? `TSS ${tss}` : ''}</span>
+      <span class="n2">${name}</span>${dur ? html`<span class="d">${dur}</span>` : null}</button>`;
+  };
+  if (items.length === 2) {
+    const easyId = withTss.every((x) => x.tss != null) ? withTss.reduce((a, b) => (b.tss < a.tss ? b : a)).r.id : null;
+    return html`<section><h2 class="sec">Training<span class="n">pick one</span></h2>
+      <div class="pick">${opt(withTss[0], withTss[0].r.id === easyId)}<span class="or">or</span>${opt(withTss[1], withTss[1].r.id === easyId)}</div></section>`;
+  }
+  return html`<section><h2 class="sec">Training</h2>
+    <div class="single" style="display:flex;flex-direction:column;gap:8px">${withTss.map((x) => opt(x, false))}</div></section>`;
+}
+
+// ---------- quick capture ----------
+const Recog = window.SpeechRecognition || window.webkitSpeechRecognition;
+function Capture({ act }) {
+  const [text, setText] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [listening, setListening] = useState(false);
+  const rec = useRef(null);
+  const add = async (e) => {
+    e?.preventDefault();
+    const title = text.trim();
+    if (!title || busy) return;
+    setBusy(true);
+    const { error } = await act.add(title);
+    setBusy(false);
+    if (error) setMsg(`Couldn't add it: ${error.message}`);
+    else { setText(''); setMsg(`Added "${title}" to Do next.`); setTimeout(() => setMsg(''), 4000); }
+  };
+  const dictate = () => {
+    if (listening) { rec.current?.stop(); return; }
+    const r = new Recog();
+    r.lang = 'en-GB'; r.interimResults = true; r.continuous = false;
+    r.onresult = (ev) => setText([...ev.results].map((x) => x[0].transcript).join(''));
+    r.onend = () => setListening(false);
+    r.onerror = () => setListening(false);
+    rec.current = r; setListening(true); r.start();
+  };
+  return html`<form class="capture" onSubmit=${add}>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="color:var(--muted);flex:none"><path d="M12 5v14M5 12h14"></path></svg>
+      <input aria-label="Add a task" placeholder="Add a task" value=${text} onInput=${(e) => setText(e.target.value)} enterkeyhint="done" />
+      ${text.trim()
+        ? html`<button class="go" type="submit" aria-label="Add" disabled=${busy}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg></button>`
+        : Recog ? html`<button class=${'mic' + (listening ? ' on' : '')} type="button" aria-label=${listening ? 'Stop dictating' : 'Dictate'} onClick=${dictate}><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></button>` : null}
+    </form>
+    ${msg ? html`<div class="toast" role="status">${msg}</div>` : null}`;
+}
 
 // ---------- Today list ----------
-function TodayList({ data, stats, selected, open, act, showStats, wide, showGear, onReload }) {
+function TodayList({ data, stats, selected, open, act, wide, showGear, showCapture, onReload }) {
   const t = data.date;
   const areaName = (id) => data.areas.find((a) => a.id === id)?.name ?? '';
+  const color = (id) => areaColor(data.areas, id);
   const tasks = data.tasks;
   const todos = tasks.filter((x) => x.kind === 'todo');
-  const doNow = todos.filter((x) => x.due_date && x.due_date <= t).sort(byDue);
-  const doNext = todos.filter((x) => x.due_date && x.due_date > t && x.due_date <= addDays(t, 7)).sort(byDue);
-  const anytime = todos.filter((x) => !x.due_date);
-  const later = todos.filter((x) => x.due_date && x.due_date > addDays(t, 7)).length;
-  const onMe = tasks.filter((x) => x.kind === 'waiting_on_me').sort(byDue);
-  const onOthers = tasks.filter((x) => x.kind === 'waiting_on_others').sort(byDue);
+  const isLate = (x) => !!x.due_date && x.due_date < t;
+  const nearDeadline = (x) => !!x.deadline && x.deadline <= addDays(t, 3);
+  const urgent = (x) => isLate(x) || nearDeadline(x);
+  const late = tasks.filter(urgent).sort(byDue);
+  const doNow = todos.filter((x) => x.due_date === t && !urgent(x));
+  const doNext = todos.filter((x) => x.due_date && x.due_date > t && x.due_date <= addDays(t, 7) && !urgent(x)).sort(byDue);
+  const anytime = todos.filter((x) => !x.due_date && !urgent(x));
+  const later = todos.filter((x) => x.due_date && x.due_date > addDays(t, 7) && !urgent(x)).length;
+  const onMe = tasks.filter((x) => x.kind === 'waiting_on_me' && !urgent(x)).sort(byDue);
+  const onOthers = tasks.filter((x) => x.kind === 'waiting_on_others' && !urgent(x)).sort(byDue);
   const isSel = (k, id) => selected?.kind === k && selected?.id === id;
-  const tRow = (x) => html`<${TaskRow} key=${x.id} task=${x} sel=${isSel('task', x.id)} areaName=${areaName(x.area_id)}
-    onOpen=${() => open({ kind: 'task', id: x.id })} onTick=${() => act.done(x)} />`;
+  const tRow = (x) => (x.kind === 'waiting_on_others'
+    ? html`<${WaitRow} key=${x.id} task=${x} sel=${isSel('task', x.id)} onOpen=${() => open({ kind: 'task', id: x.id })} />`
+    : html`<${TaskRow} key=${x.id} task=${x} sel=${isSel('task', x.id)} areaName=${areaName(x.area_id)} color=${color(x.area_id)}
+        onOpen=${() => open({ kind: 'task', id: x.id })} onTick=${x.kind === 'todo' ? () => act.done(x) : null} />`);
+  const training = data.dated.filter((r) => r.type === 'training');
   const know = [
-    ...data.dated.map((r) => html`<${RecRow} key=${r.id} rec=${r} sel=${isSel('record', r.id)} meta=${TYPE[r.type]} onOpen=${() => open({ kind: 'record', id: r.id })} />`),
-    ...data.expiring.map((r) => {
-      const n = diffDays(t, r.expires_on);
-      return html`<${RecRow} key=${'x' + r.id} rec=${{ ...r, title: r.title }} sel=${isSel('record', r.id)}
-        meta=${n === 0 ? 'expires today' : `in ${plural(n, 'day')}`} onOpen=${() => open({ kind: 'record', id: r.id })} />`;
-    }),
+    ...data.dated.filter((r) => r.type !== 'training').map((r) => html`<${RecRow} key=${r.id} rec=${r} sel=${isSel('record', r.id)} meta=${TYPE[r.type]} onOpen=${() => open({ kind: 'record', id: r.id })} />`),
+    ...data.expiring.filter((r) => r.expires_on === t).map((r) => html`<${RecRow} key=${'x' + r.id} rec=${r} sel=${isSel('record', r.id)} meta="expires today" onOpen=${() => open({ kind: 'record', id: r.id })} />`),
   ];
+  const renewing = data.expiring.filter((r) => r.expires_on > t);
+  const clear = [
+    !late.length && !doNow.length ? 'nothing due today' : null,
+    !data.unseen.length ? 'nothing new since you last looked' : null,
+    !onMe.length ? 'nobody\'s waiting on you' : null,
+  ].filter(Boolean);
+  const clearLine = clear.length ? clear.join(', ').replace(/^./, (c) => c.toUpperCase()) + '.' : null;
   const dateLabel = new Date().toLocaleDateString('en-GB', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' });
   const [spin, setSpin] = useState(false);
   return html`<div>
     <div class="head">
-      <div><div class="date">${dateLabel}</div><h1>Today</h1></div>
+      <div><div class="date">${dateLabel}</div><h1 style="margin-bottom:0">Today</h1></div>
       <div class="headbtns">
-        <a class="pill" href=${claudeUrl(MAIL_PROMPT)} target="_blank" rel="noopener"><${Icon} d=${MAIL} size=${16} /><span class="lbl">Check mail now</span></a>
+        <a class="pill" href=${claudeUrl(MAIL_PROMPT)} target="_blank" rel="noopener" aria-label="Check mail now"><${Icon} d=${MAIL} size=${16} /><span class="lbl">Check mail</span></a>
         <button class=${'iconbtn' + (spin ? ' spin' : '')} aria-label="Reload" title="Reload" onClick=${async () => { setSpin(true); try { await onReload?.(); } finally { setSpin(false); } }}><${Icon} d=${REFRESH} /></button>
         ${showGear ? html`<button class="iconbtn" aria-label="Settings" onClick=${() => open({ kind: 'settings' })}><${Icon} d=${GEAR} /></button>` : null}
       </div>
     </div>
-    ${showStats ? html`<${StatsStrip} stats=${stats} onOpen=${() => open({ kind: 'home' })} />` : null}
-    <${Section} title="Know right now">
-      ${know.length ? know : html`<div class="empty">Nothing special today.</div>`}
-    </${Section}>
-    <${Section} title="Do now">
-      ${doNow.length ? doNow.map(tRow) : html`<div class="empty">Nothing due today.</div>`}
-    </${Section}>
-    <${Section} title="Do next" right=${later ? html`<span class="muted" style="font-size:12px;margin-bottom:8px">+${later} later</span>` : null}>
-      ${doNext.length || anytime.length ? [...doNext.map(tRow), ...anytime.map(tRow)] : html`<div class="empty">Nothing in the next 7 days.</div>`}
-    </${Section}>
-    <${Section} title="Waiting on me">
-      ${onMe.length ? onMe.map(tRow) : html`<div class="empty">Nobody's waiting on you.</div>`}
-    </${Section}>
-    <${Section} title="Happened" right=${data.unseen.length ? html`<button class="btn small" style="margin-bottom:6px" onClick=${() => act.seenAll()}>Clear</button>` : null}>
-      ${data.unseen.length
-        ? data.unseen.map((r) => html`<${RecRow} key=${r.id} rec=${r} sel=${isSel('record', r.id)} areaName=${areaName(r.area_id)} onOpen=${() => open({ kind: 'record', id: r.id })} />`)
-        : html`<div class="empty">Nothing new.</div>`}
-    </${Section}>
-    <${Section} title="Waiting on others">
-      ${onOthers.length ? onOthers.map(tRow) : html`<div class="empty">Not waiting on anyone.</div>`}
-    </${Section}>
+    ${showCapture ? html`<${Capture} act=${act} />` : null}
+    ${clearLine ? html`<p class="clear" style="margin-top:12px">${clearLine}</p>` : null}
+    ${late.length ? html`<${Section} title="Late" n=${late.length}>${late.map(tRow)}</${Section}>` : null}
+    <${Verdict} stats=${stats} training=${training.length > 0} onOpen=${() => open({ kind: 'home' })} />
+    <${Training} items=${training} open=${open} />
+    ${know.length ? html`<${Section} title="Know right now">${know}</${Section}>` : null}
+    ${doNow.length ? html`<${Section} title="Do now" n=${doNow.length}>${doNow.map(tRow)}</${Section}>` : null}
+    ${doNext.length || anytime.length ? html`<${Section} title="Do next" n=${[doNext.length ? `${doNext.length} this week` : '', anytime.length ? `${anytime.length} anytime` : '', later ? `${later} later` : ''].filter(Boolean).join(', ')}>
+      ${[...doNext.map(tRow), ...anytime.map(tRow)]}</${Section}>` : later ? html`<p class="clear" style="margin-top:20px">Nothing else this week, ${later} later.</p>` : null}
+    ${onMe.length ? html`<${Section} title="Waiting on you" n=${onMe.length}>${onMe.map(tRow)}</${Section}>` : null}
+    ${data.unseen.length ? html`<${Section} title="Happened" n=${data.unseen.length} right=${html`<button class="btn small" style="margin-bottom:2px" onClick=${() => act.seenAll()}>Clear</button>`}>
+      ${data.unseen.map((r) => html`<${RecRow} key=${r.id} rec=${r} sel=${isSel('record', r.id)} areaName=${areaName(r.area_id)} color=${color(r.area_id)} onOpen=${() => open({ kind: 'record', id: r.id })} />`)}
+    </${Section}>` : null}
+    ${onOthers.length ? html`<${Section} title="Waiting on others" n=${`${onOthers.length}${late.some((x) => x.kind === 'waiting_on_others') ? '' : ', none late'}`}>${onOthers.map(tRow)}</${Section}>` : null}
+    ${renewing.length ? html`<${Section} title="Renewing soon">
+      ${renewing.map((r) => html`<${RecRow} key=${'r' + r.id} rec=${r} sel=${isSel('record', r.id)} areaName=${r.amount != null ? money(r.amount, r.currency) : null}
+        meta=${html`<b>${dayMonth(r.expires_on)}</b>in ${plural(diffDays(t, r.expires_on), 'day')}`} onOpen=${() => open({ kind: 'record', id: r.id })} />`)}
+    </${Section}>` : null}
     <div class="foot">Updated ${new Date(data.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} <button class="linkbtn" onClick=${() => act.reload(true)}>Refresh</button></div>
   </div>`;
 }
@@ -223,7 +326,7 @@ function AreasList({ data, openArea }) {
       ${data.areas.filter((a) => !a.archived).map((a) => {
         const n = data.tasks.filter((t) => t.area_id === a.id).length;
         return html`<div class="row" role="button" tabindex="0" onClick=${() => openArea(a.id)} onKeyDown=${(e) => (e.key === 'Enter' ? openArea(a.id) : null)}>
-          <span class="t">${a.name}</span><span class="m">${n ? `${n} open` : ''}</span></div>`;
+          <span class="t" style="display:flex;align-items:center;gap:10px"><span class="dot" style=${'background:' + areaColor(data.areas, a.id)}></span><span class="tt">${a.name}</span></span><span class="m">${n ? `${n} open` : ''}</span></div>`;
       })}
     </div>
   </div>`;
@@ -245,8 +348,10 @@ function AreaPage({ areaId, data, selected, open, act, onBack, version }) {
     <h1>${area.name}</h1>
     ${area.status_note ? html`<div class="card" style="padding:12px 14px"><p class="prose" style="margin:0">${area.status_note}</p>
       ${area.status_updated_at ? html`<div class="muted" style="font-size:12px;margin-top:8px">as of ${new Date(area.status_updated_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</div>` : null}</div>` : null}
-    <${Section} title="Open">
-      ${tasks.length ? tasks.map((x) => html`<${TaskRow} key=${x.id} task=${x} sel=${isSel('task', x.id)} onOpen=${() => open({ kind: 'task', id: x.id })} onTick=${() => act.done(x)} />`)
+    <${Section} title="Open" n=${tasks.length || ''}>
+      ${tasks.length ? tasks.map((x) => x.kind === 'waiting_on_others'
+        ? html`<${WaitRow} key=${x.id} task=${x} sel=${isSel('task', x.id)} onOpen=${() => open({ kind: 'task', id: x.id })} />`
+        : html`<${TaskRow} key=${x.id} task=${x} sel=${isSel('task', x.id)} showArea=${false} onOpen=${() => open({ kind: 'task', id: x.id })} onTick=${x.kind === 'todo' ? () => act.done(x) : null} />`)
         : html`<div class="empty">Nothing open.</div>`}
     </${Section}>
     <${Section} title="Records">
@@ -317,6 +422,8 @@ function TaskDetail({ id, data, open, act, version }) {
     <div class="chips">
       ${task.waiting_on ? html`<span class="chip">Waiting on ${task.waiting_on}</span>` : null}
       ${task.due_date ? html`<span class=${'chip' + (late ? ' late' : '')}>${dueLabel} ${longDate(task.due_date)}${late ? ` · ${plural(diffDays(task.due_date, t), 'day')} ${task.kind === 'waiting_on_others' ? 'late' : 'overdue'}` : ''}</span>` : null}
+      ${task.deadline ? html`<span class="chip late">Deadline ${longDate(task.deadline)}</span>` : null}
+      ${task.kind === 'waiting_on_others' && (task.asked_on || task.created_at) ? html`<span class="chip">Asked ${longDate(task.asked_on || task.created_at.slice(0, 10))}</span>` : null}
       <span class="chip">Owner: ${task.owner}</span>
       ${task.done_at ? html`<span class="chip">Done ${new Date(task.done_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span>` : null}
     </div>
@@ -327,7 +434,8 @@ function TaskDetail({ id, data, open, act, version }) {
       ${task.done_at
         ? html`<button class="btn" onClick=${() => act.undone(task)}>Reopen</button>`
         : html`<button class="btn primary" onClick=${() => act.done(task)}>${task.kind === 'waiting_on_others' ? 'Mark answered' : 'Done'}</button>
-               <button class="btn" onClick=${() => act.push(task, 7)}>Push back a week</button>`}
+               <button class="btn" onClick=${() => act.push(task, 7)}>Push back a week</button>
+               ${task.kind === 'waiting_on_others' ? html`<a class="btn" href=${chaserUrl(task)} target="_blank" rel="noopener">Draft a chaser</a>` : null}`}
       ${src?.message_id ? html`<a class="btn" href=${mailUrl(src.message_id)}>Open in Mail</a>` : null}
       ${src?.link ? html`<a class="btn" href=${src.link} target="_blank" rel="noopener">${src?.message_id ? 'Outlook web' : 'Open email'}</a>` : null}
     </div>
@@ -647,6 +755,7 @@ function App({ session }) {
 
   const act = useMemo(() => ({
     reload,
+    add: async (title) => { const r = await sb.from('tasks').insert({ title, kind: 'todo', owner: 'Josh' }); if (!r.error) reload(); return r; },
     done: async (t) => { await sb.from('tasks').update({ done_at: new Date().toISOString() }).eq('id', t.id); reload(); },
     undone: async (t) => { await sb.from('tasks').update({ done_at: null }).eq('id', t.id); reload(); },
     push: async (t, n) => {
@@ -673,18 +782,21 @@ function App({ session }) {
         ? html`<${AreaPage} ...${common} areaId=${areaId} onBack=${layout === 'three' ? null : () => setAreaId(null)} />`
         : html`<${AreasList} data=${data} openArea=${(id) => setAreaId(id)} />`;
     }
-    return html`<${TodayList} ...${common} stats=${stats} showStats=${layout !== 'three'} wide=${layout === 'three'} showGear=${layout === 'two'} onReload=${() => reload(true)} />`;
+    return html`<${TodayList} ...${common} stats=${stats} wide=${layout === 'three'} showGear=${layout === 'two'} showCapture=${layout !== 'one'} onReload=${() => reload(true)} />`;
   };
   const banner = err ? html`<div class="card empty err" style="margin-bottom:10px">Offline or error: showing last saved view. ${err}</div>` : null;
 
   if (layout === 'one') {
     return html`<div class="shell">
       <div class="list">${banner}${listContent()}</div>
+      <div class="bottom">
+      ${tab === 'today' ? html`<${Capture} act=${act} />` : null}
       <nav class="tabs" aria-label="Sections">
         ${[['today', 'Today'], ['areas', 'Areas'], ['search', 'Search']].map(([k, l]) => html`<button class=${tab === k ? 'on' : ''} aria-current=${tab === k ? 'page' : null}
           onClick=${() => { if (k === tab && k === 'areas') setAreaId(null); setTab(k); setSel(null); }}>${l}</button>`)}
         <button class=${sel?.kind === 'settings' ? 'on' : ''} onClick=${() => open({ kind: 'settings' })}>Settings</button>
       </nav>
+      </div>
       ${sel ? html`<div class="overlay"><button class="back" onClick=${() => setSel(null)}>‹ Back</button><${Detail} sel=${sel} ...${detailProps} /></div>` : null}
     </div>`;
   }
@@ -715,10 +827,10 @@ function App({ session }) {
         ${data.areas.filter((a) => !a.archived).map((a) => {
           const n = data.tasks.filter((t) => t.area_id === a.id).length;
           return html`<button class=${'nav' + (tab === 'areas' && areaId === a.id ? ' on' : '')} onClick=${() => { showArea(a.id); setQuery(''); }}>
-            <span>${a.name}</span><span class="c">${n || ''}</span></button>`;
+            <span><span class="dot" style=${'background:' + areaColor(data.areas, a.id)}></span>${a.name}</span><span class="c">${n || ''}</span></button>`;
         })}
         <div style="margin-top:auto;padding-top:14px;display:flex;flex-direction:column;gap:8px">
-          <${StatsStrip} stats=${stats} side onOpen=${() => open({ kind: 'home' })} />
+          <button class=${'nav' + (sel?.kind === 'home' ? ' on' : '')} onClick=${() => open({ kind: 'home' })}><span>Overview</span></button>
           <button class=${'nav' + (sel?.kind === 'settings' ? ' on' : '')} onClick=${() => open({ kind: 'settings' })}><span>Settings</span></button>
         </div>
       </nav>

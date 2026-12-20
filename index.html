@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Life Admin</title>
-<meta name="theme-color" content="#0F1115" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#F6F7F9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111714" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#EDF0EB" media="(prefers-color-scheme: light)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -18,7 +18,7 @@
   // apply theme before first paint
   (function () {
     var t = 'system';
-    try { t = localStorage.getItem('theme') || 'system'; } catch (e) {}
+    try { var raw = localStorage.getItem('theme'); if (raw) { try { t = JSON.parse(raw); } catch (e) { t = raw; } } } catch (e) {}
     var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   })();
