@@ -40,8 +40,9 @@ function useSize() {
   // iOS home-screen apps sometimes report the portrait size at launch and fire no resize afterwards,
   // so measure again a few times after start, on rotation, and whenever the app comes back to the front.
   const get = () => ({
-    w: Math.round(window.visualViewport?.width || document.documentElement.clientWidth || window.innerWidth),
-    h: Math.round(window.visualViewport?.height || document.documentElement.clientHeight || window.innerHeight),
+    // layout viewport, so the on-screen keyboard (which only shrinks the visual viewport) never flips the layout
+    w: document.documentElement.clientWidth || window.innerWidth,
+    h: document.documentElement.clientHeight || window.innerHeight,
   });
   const [s, setS] = useState(get);
   useEffect(() => {
