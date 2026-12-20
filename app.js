@@ -4,7 +4,7 @@ import { html, render, useState, useEffect, useMemo, useCallback, useRef } from 
 const SUPABASE_URL = 'https://cuydvpajxdloezgeouhi.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_2-fuqrPGktM2MJUB0MV0RQ_oAWQtfEU';
 const MY_EMAIL = 'joshuatgrant@hotmail.co.uk';
-const VERSION = '1.2.4';
+const VERSION = '1.3.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
@@ -72,20 +72,20 @@ async function loadStats() {
 async function searchAll(q) {
   const clean = q.replace(/[,()%*."']/g, ' ').trim();
   if (!clean) return { records: [], tasks: [] };
-  let r = await sb.from('records').select('id,title,type,occurred_on,area_id,summary').textSearch('search', q, { type: 'websearch', config: 'simple' })
-    .order('occurred_on', { ascending: false }).limit(40);
-  let records = r.data ?? [];
-  if (!records.length) {
-    const words = clean.split(/\s+/).filter((w) => w.length > 2);
-    if (words.length) {
-      const ors = words.flatMap((w) => [`title.ilike.%${w}%`, `summary.ilike.%${w}%`, `reference.ilike.%${w}%`]).join(',');
-      r = await sb.from('records').select('id,title,type,occurred_on,area_id,summary').or(ors).order('occurred_on', { ascending: false }).limit(40);
-      records = r.data ?? [];
-    }
+  // ranked search: best match first, with the matching snippet
+  const r = await sb.rpc('search_records', { q: clean, lim: 40 });
+  if (r.error) throw r.error;
+  const records = r.data ?? [];
+  const words = clean.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+  let t = { data: [] };
+  if (words.length) {
+    t = await sb.from('tasks').select('*').or(words.map((w) => `title.ilike.%${w}%`).join(',')).order('done_at', { nullsFirst: true }).limit(20);
   }
-  const t = await sb.from('tasks').select('*').ilike('title', `%${clean}%`).order('done_at', { nullsFirst: true }).limit(20);
   return { records, tasks: t.data ?? [] };
 }
+
+// snippet text with [[match]] markers -> highlighted spans
+const Snip = ({ text }) => html`<span class="snip">${String(text).split(/(\[\[.*?\]\])/).map((p) => p.startsWith('[[') ? html`<mark>${p.slice(2, -2)}</mark>` : p)}</span>`;
 
 // ---------- small components ----------
 const Icon = ({ d, size = 18 }) => html`<svg aria-hidden="true" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -134,7 +134,7 @@ function TaskRow({ task, sel, onOpen, onTick, areaName, showArea }) {
 
 function RecRow({ rec, sel, onOpen, meta, areaName }) {
   return html`<div class=${'row' + (sel ? ' sel' : '')} role="button" tabindex="0" onClick=${onOpen} onKeyDown=${(e) => (e.key === 'Enter' ? onOpen() : null)}>
-    <span class="t">${rec.title}${areaName ? html`<span class="sub">${areaName}</span>` : null}</span>
+    <span class="t">${rec.title}${rec.snippet && rec.snippet.includes('[[') ? html`<${Snip} text=${rec.snippet} />` : null}${areaName ? html`<span class="sub">${areaName}</span>` : null}</span>
     <span class="m">${meta ?? dayMonth(rec.occurred_on)}</span>
   </div>`;
 }

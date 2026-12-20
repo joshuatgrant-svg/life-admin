@@ -112,3 +112,6 @@ h2.sec { margin: 18px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 
 
 .week .row { padding-top: 10px; padding-bottom: 10px; min-height: 0; }
 .week .free { color: var(--muted); font-size: 13px; }
+
+.snip { display: block; font-size: 13px; color: var(--muted); margin-top: 3px; line-height: 1.35; overflow-wrap: anywhere; }
+.snip mark { background: none; color: var(--text, inherit); font-weight: 600; }
