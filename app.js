@@ -44,6 +44,7 @@ function useSize() {
 }
 const RAIL_ICONS = {
   today: html`<rect x="4" y="5" width="16" height="15" rx="2"></rect><path d="M4 10h16M9 3v4M15 3v4"></path>`,
+  overview: html`<path d="M4 19V5M4 19h16"></path><path d="M7 15l4-4 3 3 5-6"></path>`,
   areas: html`<rect x="4" y="4" width="7" height="7" rx="1.5"></rect><rect x="13" y="4" width="7" height="7" rx="1.5"></rect><rect x="4" y="13" width="7" height="7" rx="1.5"></rect><rect x="13" y="13" width="7" height="7" rx="1.5"></rect>`,
 };
 
@@ -986,14 +987,15 @@ function App({ session }) {
   }
 
   if (layout === 'two' && rail) {
-    const go = (k) => { if (k === tab && k === 'areas') setAreaId(null); setTab(k); if (sel?.kind === 'settings') setSel(null); };
+    const go = (k) => { if (k === tab && k === 'areas') setAreaId(null); setTab(k); };
     return html`<div class="shell rail-on"><div class="railwrap"><div class="cols wide">
       <div class="list">${banner}${listContent()}</div>
       <div class="detail"><${Detail} sel=${sel} ...${detailProps} /></div>
     </div>
     <nav class="rail" aria-label="Sections">
       ${[['today', 'Today', RAIL_ICONS.today], ['areas', 'Areas', RAIL_ICONS.areas], ['search', 'Search', SEARCH]].map(([k, l, ic]) => html`<button key=${k}
-        class=${tab === k && sel?.kind !== 'settings' ? 'on' : ''} aria-current=${tab === k ? 'page' : null} onClick=${() => go(k)}><${Icon} d=${ic} size=${22} />${l}</button>`)}
+        class=${tab === k ? 'on' : ''} aria-current=${tab === k ? 'page' : null} onClick=${() => go(k)}><${Icon} d=${ic} size=${22} />${l}</button>`)}
+      <button class=${!sel || sel.kind === 'home' ? 'on' : ''} aria-label="Overview: this week and health" onClick=${() => open({ kind: 'home' })}><${Icon} d=${RAIL_ICONS.overview} size=${22} />Overview</button>
       <button class=${sel?.kind === 'settings' ? 'on' : ''} onClick=${() => open({ kind: 'settings' })}><${Icon} d=${GEAR} size=${22} />Settings</button>
     </nav></div></div>`;
   }
@@ -1005,6 +1007,7 @@ function App({ session }) {
           ${[['today', 'Today'], ['areas', 'Areas'], ['search', 'Search']].map(([k, l]) => html`<button class=${tab === k ? 'on' : ''} aria-pressed=${tab === k}
             onClick=${() => { if (k === tab && k === 'areas') setAreaId(null); setTab(k); }}>${l}</button>`)}
         </div>
+        <button class="btn small" style="margin:0 0 12px 8px" onClick=${() => open({ kind: 'home' })}>Overview</button>
         ${banner}${listContent()}
       </div>
       <div class="detail"><${Detail} sel=${sel} ...${detailProps} /></div>
