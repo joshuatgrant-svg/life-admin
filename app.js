@@ -4,7 +4,7 @@ import { html, render, useState, useEffect, useMemo, useCallback, useRef } from 
 const SUPABASE_URL = 'https://cuydvpajxdloezgeouhi.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_2-fuqrPGktM2MJUB0MV0RQ_oAWQtfEU';
 const MY_EMAIL = 'joshuatgrant@hotmail.co.uk';
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
@@ -216,21 +216,156 @@ function Training({ items, open }) {
 
 // ---------- quick capture ----------
 const Recog = window.SpeechRecognition || window.webkitSpeechRecognition;
-function Capture({ act }) {
+
+// ---------- Claude helpers (server side: supabase/functions/ai) ----------
+async function aiCall(body) {
+  const { data, error } = await sb.functions.invoke('ai', { body });
+  if (error) {
+    let m = error.message;
+    try { const j = await error.context?.json?.(); if (j?.error) m = j.error; } catch { /* keep message */ }
+    throw new Error(m);
+  }
+  if (data?.error) throw new Error(data.error);
+  return data;
+}
+const areaIdByName = (areas, name) => (name ? areas.find((a) => a.name.toLowerCase() === String(name).toLowerCase())?.id ?? null : null);
+const orNull = (v) => (v == null || v === '' ? null : v);
+function taskRow(t, areas, extra = {}) {
+  const kind = t.kind || 'todo';
+  return {
+    title: t.title.trim(), kind, owner: t.owner || 'Josh', waiting_on: orNull(t.waiting_on),
+    due_date: orNull(t.due_date), deadline: orNull(t.deadline), area_id: areaIdByName(areas, t.area),
+    notes: orNull(t.notes), asked_on: kind === 'waiting_on_others' ? today() : null, ...extra,
+  };
+}
+async function shrinkImage(file, max = 1600) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; });
+    const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const d = c.toDataURL('image/jpeg', 0.82);
+    return { data: d.split(',')[1], media_type: 'image/jpeg', preview: d };
+  } finally { URL.revokeObjectURL(url); }
+}
+const KIND_LABEL = { todo: 'To do', waiting_on_me: 'Waiting on you', waiting_on_others: 'Waiting on them' };
+const dueText = (t) => {
+  const bits = [];
+  if (t.due_date) bits.push(fmt(t.due_date, { weekday: 'short', day: 'numeric', month: 'short' }));
+  const tm = /At (\d{1,2}:\d{2})/.exec(t.notes || '');
+  if (tm) bits.push(tm[1]);
+  return bits.join(', ');
+};
+
+function TaskChips({ t, areas }) {
+  const aid = areaIdByName(areas, t.area);
+  return html`<div class="chips" style="margin:8px 0 0">
+    ${t.kind && t.kind !== 'todo' ? html`<span class="chip">${KIND_LABEL[t.kind]}${t.waiting_on ? `: ${t.waiting_on}` : ''}</span>` : null}
+    ${t.due_date ? html`<span class="chip">${t.kind === 'waiting_on_others' ? 'Expect by ' : 'Due '}${dueText(t)}</span>` : html`<span class="chip">Anytime</span>`}
+    ${t.deadline ? html`<span class="chip late">Deadline ${dayMonth(t.deadline)}</span>` : null}
+    ${t.owner === 'Miriam' ? html`<span class="chip">Miriam's</span>` : null}
+    ${aid ? html`<span class="chip" style="display:inline-flex;align-items:center;gap:6px"><span class="dot" style=${'background:' + areaColor(areas, aid)}></span>${t.area}</span>` : null}
+  </div>`;
+}
+
+function LetterSheet({ files, data, onClose, onSaved }) {
+  const [state, setState] = useState({ phase: 'reading' });
+  const [title, setTitle] = useState('');
+  const [keep, setKeep] = useState([]);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const imgs = await Promise.all(files.map((f) => shrinkImage(f)));
+        if (!live) return;
+        setState({ phase: 'reading', previews: imgs.map((i) => i.preview) });
+        const out = await aiCall({ mode: 'letter', images: imgs.map(({ data: d, media_type }) => ({ data: d, media_type })) });
+        if (!live) return;
+        setTitle(out.record.title); setKeep(out.tasks.map(() => true));
+        setState({ phase: 'review', previews: imgs.map((i) => i.preview), ...out });
+      } catch (e) { if (live) setState({ phase: 'error', error: e.message }); }
+    })();
+    return () => { live = false; };
+  }, []);
+  const save = async () => {
+    const r = state.record;
+    setState((s) => ({ ...s, phase: 'saving' }));
+    const amount = parseFloat(String(r.amount).replace(/[^0-9.]/g, ''));
+    const { data: rec, error } = await sb.from('records').insert({
+      title: title.trim() || r.title, type: r.type || 'document', occurred_on: orNull(r.occurred_on) || today(),
+      area_id: areaIdByName(data.areas, r.area), summary: r.summary,
+      details: [r.from ? `From: ${r.from}` : '', r.language && !/english/i.test(r.language) ? `Original language: ${r.language}` : '', r.details].filter(Boolean).join('\n\n'),
+      reference: orNull(r.reference), amount: Number.isFinite(amount) ? amount : null, currency: Number.isFinite(amount) ? (r.currency || 'CHF') : null,
+      expires_on: orNull(r.expires_on), people: r.from ? [r.from] : null, seen_at: new Date().toISOString(),
+    }).select('id').single();
+    if (error) { setState((s) => ({ ...s, phase: 'review', saveError: error.message })); return; }
+    const rows = state.tasks.filter((_, i) => keep[i]).map((t) => taskRow(t, data.areas, { source_record_id: rec.id }));
+    if (rows.length) await sb.from('tasks').insert(rows);
+    onSaved(rec.id, rows.length);
+  };
+  const r = state.record;
+  return html`<div class="overlay sheet" role="dialog" aria-label="File a letter">
+    <button class="back" onClick=${onClose}>‹ Cancel</button>
+    ${state.previews ? html`<div class="thumbs">${state.previews.map((p, i) => html`<img key=${i} src=${p} alt=${'Page ' + (i + 1)} />`)}</div>` : null}
+    ${state.phase === 'reading' ? html`<h2>Reading your letter…</h2><p class="muted">This takes about 10 to 20 seconds.</p>` : null}
+    ${state.phase === 'error' ? html`<h2>Couldn't read that</h2><p class="err">${state.error}</p><p class="muted">Try a straighter, brighter photo, or one page at a time.</p>` : null}
+    ${r ? html`
+      <div class="kicker">${[r.from, r.occurred_on ? longDate(r.occurred_on) : null, r.language && !/english/i.test(r.language) ? `in ${r.language}` : null].filter(Boolean).join(', ')}</div>
+      <input class="titlein" aria-label="Title" value=${title} onInput=${(e) => setTitle(e.target.value)} />
+      <div class="chips">
+        ${areaIdByName(data.areas, r.area) ? html`<span class="chip" style="display:inline-flex;align-items:center;gap:6px"><span class="dot" style=${'background:' + areaColor(data.areas, areaIdByName(data.areas, r.area))}></span>${r.area}</span>` : html`<span class="chip">No area</span>`}
+        ${r.reference ? html`<span class="chip">Ref ${r.reference}</span>` : null}
+        ${r.amount ? html`<span class="chip">${r.currency || 'CHF'} ${r.amount}</span>` : null}
+        ${r.expires_on ? html`<span class="chip">Expires ${longDate(r.expires_on)}</span>` : null}
+      </div>
+      <p class="prose" style="color:var(--text)">${r.summary}</p>
+      <details class="more"><summary>Full English version</summary><p class="prose">${r.details}</p></details>
+      ${state.tasks.length ? html`<h2 class="sec">Tasks from this</h2>
+        <div class="rows">${state.tasks.map((t, i) => html`<label key=${i} class="row" style="cursor:pointer;align-items:flex-start">
+          <input type="checkbox" class="cb" checked=${keep[i]} onChange=${(e) => setKeep(keep.map((k, j) => (j === i ? e.target.checked : k)))} />
+          <span class="t"><span class="tt">${t.title}</span><${TaskChips} t=${t} areas=${data.areas} /></span></label>`)}</div>`
+        : html`<p class="clear" style="margin-top:16px">Nothing in it needs doing.</p>`}
+      ${state.saveError ? html`<p class="err">Couldn't save: ${state.saveError}</p>` : null}
+      <div class="actions">
+        <button class="btn primary" disabled=${state.phase === 'saving'} onClick=${save}>${state.phase === 'saving' ? 'Filing…' : keep.filter(Boolean).length ? `File it and add ${plural(keep.filter(Boolean).length, 'task')}` : 'File it'}</button>
+        <button class="btn" onClick=${onClose}>Cancel</button>
+      </div>` : null}
+  </div>`;
+}
+
+function Capture({ act, data, open }) {
   const [text, setText] = useState('');
   const [msg, setMsg] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(null); // 'think' | 'save'
+  const [draft, setDraft] = useState(null);
   const [listening, setListening] = useState(false);
+  const [letter, setLetter] = useState(null);
   const rec = useRef(null);
-  const add = async (e) => {
+  const fileIn = useRef(null);
+  const say = (m) => { setMsg(m); setTimeout(() => setMsg((x) => (x === m ? '' : x)), 5000); };
+  const think = async (e) => {
     e?.preventDefault();
-    const title = text.trim();
-    if (!title || busy) return;
-    setBusy(true);
-    const { error } = await act.add(title);
-    setBusy(false);
-    if (error) setMsg(`Couldn't add it: ${error.message}`);
-    else { setText(''); setMsg(`Added "${title}" to Do next.`); setTimeout(() => setMsg(''), 4000); }
+    const raw = text.trim();
+    if (!raw || busy) return;
+    setBusy('think');
+    try {
+      const { task } = await aiCall({ mode: 'capture', text: raw });
+      setDraft({ ...task, title: task.title || raw, raw });
+    } catch (err) {
+      setDraft({ title: raw, kind: 'todo', owner: 'Josh', raw });
+      say(`Claude didn't answer (${err.message}), so it's as typed.`);
+    }
+    setBusy(null);
+  };
+  const save = async () => {
+    setBusy('save');
+    const { error } = await act.addTask(taskRow(draft, data.areas));
+    setBusy(null);
+    if (error) { say(`Couldn't add it: ${error.message}`); return; }
+    say(`Added "${draft.title}".`);
+    setDraft(null); setText('');
   };
   const dictate = () => {
     if (listening) { rec.current?.stop(); return; }
@@ -241,14 +376,30 @@ function Capture({ act }) {
     r.onerror = () => setListening(false);
     rec.current = r; setListening(true); r.start();
   };
-  return html`<form class="capture" onSubmit=${add}>
+  return html`
+    ${draft ? html`<div class="draft">
+      <input class="titlein" aria-label="Task title" value=${draft.title} onInput=${(e) => setDraft({ ...draft, title: e.target.value })} />
+      <${TaskChips} t=${draft} areas=${data.areas} />
+      ${draft.notes && !/^At \d{1,2}:\d{2}$/.test(draft.notes) ? html`<p class="muted" style="font-size:13px;margin:8px 0 0">${draft.notes}</p>` : null}
+      <div class="actions" style="margin-top:12px">
+        <button class="btn primary" disabled=${busy === 'save'} onClick=${save}>${busy === 'save' ? 'Adding…' : 'Add'}</button>
+        <button class="btn" onClick=${() => setDraft(null)}>Change</button>
+        <button class="linkbtn" style="font-size:13px;margin-left:auto" onClick=${() => setDraft({ title: draft.raw, kind: 'todo', owner: 'Josh', raw: draft.raw })}>Use exactly as typed</button>
+      </div>
+    </div>` : null}
+    <form class="capture" onSubmit=${think} style=${draft ? 'display:none' : null}>
       <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="color:var(--muted);flex:none"><path d="M12 5v14M5 12h14"></path></svg>
-      <input aria-label="Add a task" placeholder="Add a task" value=${text} onInput=${(e) => setText(e.target.value)} enterkeyhint="done" />
+      <input aria-label="Add a task" placeholder=${busy === 'think' ? 'Reading…' : 'Add a task, e.g. pay Brack by Tuesday'} value=${text} disabled=${busy === 'think'} onInput=${(e) => setText(e.target.value)} enterkeyhint="go" />
       ${text.trim()
-        ? html`<button class="go" type="submit" aria-label="Add" disabled=${busy}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg></button>`
-        : Recog ? html`<button class=${'mic' + (listening ? ' on' : '')} type="button" aria-label=${listening ? 'Stop dictating' : 'Dictate'} onClick=${dictate}><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></button>` : null}
+        ? html`<button class="go" type="submit" aria-label="Add" disabled=${!!busy}>${busy === 'think' ? html`<span class="dots" aria-hidden="true">···</span>` : html`<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"></path></svg>`}</button>`
+        : html`
+          <button class="mic" type="button" aria-label="Photograph a letter" onClick=${() => fileIn.current?.click()}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"></path><circle cx="12" cy="13" r="3.5"></circle></svg></button>
+          ${Recog ? html`<button class=${'mic' + (listening ? ' on' : '')} type="button" aria-label=${listening ? 'Stop dictating' : 'Dictate'} onClick=${dictate}><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></button>` : null}`}
+      <input ref=${fileIn} type="file" accept="image/*" multiple hidden onChange=${(e) => { const f = [...e.target.files]; e.target.value = ''; if (f.length) setLetter(f); }} />
     </form>
-    ${msg ? html`<div class="toast" role="status">${msg}</div>` : null}`;
+    ${msg ? html`<div class="toast" role="status">${msg}</div>` : null}
+    ${letter ? html`<${LetterSheet} files=${letter} data=${data} onClose=${() => setLetter(null)}
+      onSaved=${(id, n) => { setLetter(null); act.reload(); say(n ? `Filed, with ${plural(n, 'task')}.` : 'Filed.'); open?.({ kind: 'record', id }); }} />` : null}`;
 }
 
 // ---------- Today list ----------
@@ -296,7 +447,7 @@ function TodayList({ data, stats, selected, open, act, wide, showGear, showCaptu
         ${showGear ? html`<button class="iconbtn" aria-label="Settings" onClick=${() => open({ kind: 'settings' })}><${Icon} d=${GEAR} /></button>` : null}
       </div>
     </div>
-    ${showCapture ? html`<${Capture} act=${act} />` : null}
+    ${showCapture ? html`<${Capture} act=${act} data=${data} open=${open} />` : null}
     ${clearLine ? html`<p class="clear" style="margin-top:12px">${clearLine}</p>` : null}
     ${late.length ? html`<${Section} title="Late" n=${late.length}>${late.map(tRow)}</${Section}>` : null}
     <${Verdict} stats=${stats} training=${training.length > 0} onOpen=${() => open({ kind: 'home' })} />
@@ -366,6 +517,7 @@ function AreaPage({ areaId, data, selected, open, act, onBack, version }) {
 function SearchPanel({ data, selected, open, initial, autoFocus, hideBox }) {
   const [q, setQ] = useState(initial || '');
   const [res, setRes] = useState(null);
+  const [ans, setAns] = useState(null); // { q, loading, answer, recs, tasks, error }
   const inp = useRef(null);
   useEffect(() => { if (autoFocus && inp.current) inp.current.focus(); }, []);
   useEffect(() => { if (initial != null) setQ(initial); }, [initial]);
@@ -376,14 +528,40 @@ function SearchPanel({ data, selected, open, initial, autoFocus, hideBox }) {
   }, [q]);
   const areaName = (id) => data.areas.find((a) => a.id === id)?.name ?? '';
   const isSel = (k, id) => selected?.kind === k && selected?.id === id;
+  const askNow = async () => {
+    const question = q.trim();
+    if (question.length < 3) return;
+    setAns({ q: question, loading: true });
+    try {
+      const out = await aiCall({ mode: 'ask', question });
+      const [r, t] = await Promise.all([
+        out.record_ids?.length ? sb.from('records').select('id,title,type,occurred_on,area_id').in('id', out.record_ids) : { data: [] },
+        out.task_ids?.length ? sb.from('tasks').select('*').in('id', out.task_ids) : { data: [] },
+      ]);
+      setAns({ q: question, answer: out.answer, recs: r.data ?? [], tasks: t.data ?? [] });
+    } catch (e) { setAns({ q: question, error: e.message }); }
+  };
+  const canAsk = q.trim().length >= 3;
   return html`<div>
     ${hideBox ? html`<h1>Search</h1>` : html`<h1>Search</h1>
-      <label class="search"><${Icon} d=${SEARCH} /><input ref=${inp} type="search" aria-label="Search" placeholder="e.g. iPhone Duo, Hallenbad, VYA" value=${q} onInput=${(e) => setQ(e.target.value)} /></label>`}
-    ${res == null ? html`<p class="muted" style="font-size:14px">Searches every record and task: emails, purchases, renewals, notes.</p>` : null}
-    ${res && res.tasks.length ? html`<${Section} title="Tasks">${res.tasks.map((x) => html`<${TaskRow} key=${x.id} task=${x} showArea areaName=${areaName(x.area_id)} sel=${isSel('task', x.id)} onOpen=${() => open({ kind: 'task', id: x.id })} />`)}</${Section}>` : null}
-    ${res ? html`<${Section} title=${`Records (${res.records.length})`}>
-      ${res.records.length ? res.records.map((r) => html`<${RecRow} key=${r.id} rec=${r} areaName=${areaName(r.area_id)} sel=${isSel('record', r.id)} onOpen=${() => open({ kind: 'record', id: r.id })} />`)
-        : html`<div class="empty">Nothing found. Try another word, or German.</div>`}
+      <form onSubmit=${(e) => { e.preventDefault(); askNow(); }}>
+        <label class="search"><${Icon} d=${SEARCH} /><input ref=${inp} type="search" aria-label="Search or ask" placeholder="Search, or ask: when did I buy the iPhone Duo?" value=${q} onInput=${(e) => setQ(e.target.value)} enterkeyhint="search" /></label>
+      </form>`}
+    ${canAsk && !(ans && ans.q === q.trim()) ? html`<button class="btn small" style="margin-top:10px" onClick=${askNow}>Ask Claude: “${q.trim().length > 40 ? q.trim().slice(0, 40) + '…' : q.trim()}”</button>` : null}
+    ${ans ? html`<div class="answer" role="status">
+      ${ans.loading ? html`<span class="muted">Looking through your records…</span>`
+        : ans.error ? html`<span class="err">Couldn't ask Claude: ${ans.error}</span>`
+          : html`<p style="margin:0">${ans.answer}</p>
+            ${ans.recs.length || ans.tasks.length ? html`<div class="rows" style="margin-top:6px">
+              ${ans.recs.map((r) => html`<${RecRow} key=${r.id} rec=${r} areaName=${areaName(r.area_id)} color=${areaColor(data.areas, r.area_id)} sel=${isSel('record', r.id)} onOpen=${() => open({ kind: 'record', id: r.id })} />`)}
+              ${ans.tasks.map((x) => html`<${TaskRow} key=${x.id} task=${x} areaName=${areaName(x.area_id)} color=${areaColor(data.areas, x.area_id)} sel=${isSel('task', x.id)} onOpen=${() => open({ kind: 'task', id: x.id })} />`)}
+            </div>` : null}`}
+    </div>` : null}
+    ${res == null && !ans ? html`<p class="muted" style="font-size:14px">Type to search every record and task. Press Search on the keyboard (or Ask Claude) to get an answer instead, e.g. “what did the Hallenbad pass cost?”</p>` : null}
+    ${res && res.tasks.length ? html`<${Section} title="Tasks">${res.tasks.map((x) => html`<${TaskRow} key=${x.id} task=${x} areaName=${areaName(x.area_id)} color=${areaColor(data.areas, x.area_id)} sel=${isSel('task', x.id)} onOpen=${() => open({ kind: 'task', id: x.id })} />`)}</${Section}>` : null}
+    ${res ? html`<${Section} title="Records" n=${res.records.length}>
+      ${res.records.length ? res.records.map((r) => html`<${RecRow} key=${r.id} rec=${r} areaName=${areaName(r.area_id)} color=${areaColor(data.areas, r.area_id)} sel=${isSel('record', r.id)} onOpen=${() => open({ kind: 'record', id: r.id })} />`)
+        : html`<div class="empty">No matching words. Try Ask Claude, another word, or German.</div>`}
     </${Section}>` : null}
   </div>`;
 }
@@ -755,7 +933,7 @@ function App({ session }) {
 
   const act = useMemo(() => ({
     reload,
-    add: async (title) => { const r = await sb.from('tasks').insert({ title, kind: 'todo', owner: 'Josh' }); if (!r.error) reload(); return r; },
+    addTask: async (row) => { const r = await sb.from('tasks').insert(row); if (!r.error) reload(); return r; },
     done: async (t) => { await sb.from('tasks').update({ done_at: new Date().toISOString() }).eq('id', t.id); reload(); },
     undone: async (t) => { await sb.from('tasks').update({ done_at: null }).eq('id', t.id); reload(); },
     push: async (t, n) => {
@@ -790,7 +968,7 @@ function App({ session }) {
     return html`<div class="shell">
       <div class="list">${banner}${listContent()}</div>
       <div class="bottom">
-      ${tab === 'today' ? html`<${Capture} act=${act} />` : null}
+      ${tab === 'today' ? html`<${Capture} act=${act} data=${data} open=${open} />` : null}
       <nav class="tabs" aria-label="Sections">
         ${[['today', 'Today'], ['areas', 'Areas'], ['search', 'Search']].map(([k, l]) => html`<button class=${tab === k ? 'on' : ''} aria-current=${tab === k ? 'page' : null}
           onClick=${() => { if (k === tab && k === 'areas') setAreaId(null); setTab(k); setSel(null); }}>${l}</button>`)}
