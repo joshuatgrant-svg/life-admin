@@ -115,3 +115,11 @@ h2.sec { margin: 18px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 
 
 .snip { display: block; font-size: 13px; color: var(--muted); margin-top: 3px; line-height: 1.35; overflow-wrap: anywhere; }
 .snip mark { background: none; color: var(--text, inherit); font-weight: 600; }
+
+.headbtns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 14px; border-radius: 22px; border: 1px solid var(--line);
+  background: var(--card); color: var(--text); text-decoration: none; font-size: 14px; font-weight: 500; white-space: nowrap; }
+.pill:hover, .iconbtn:hover { background: var(--hover); }
+.iconbtn.spin svg { animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 440px) { .pill .lbl { display: none; } .pill { width: 44px; padding: 0; justify-content: center; } }

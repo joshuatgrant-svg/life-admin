@@ -4,7 +4,7 @@ import { html, render, useState, useEffect, useMemo, useCallback, useRef } from 
 const SUPABASE_URL = 'https://cuydvpajxdloezgeouhi.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_2-fuqrPGktM2MJUB0MV0RQ_oAWQtfEU';
 const MY_EMAIL = 'joshuatgrant@hotmail.co.uk';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
@@ -84,6 +84,18 @@ async function searchAll(q) {
   return { records, tasks: t.data ?? [] };
 }
 
+// "Check mail now": opens Claude with a ready-made catch-up prompt
+const MAIL_PROMPT = `Life Admin quick mail check. Using my Outlook (joshuatgrant@hotmail.co.uk) and the Life_Admin connector:
+1. Search my mail received since yesterday evening (Europe/Zurich), and my Sent folder for the same period.
+2. Skip newsletters, adverts and the automated "New Response for Emily - Eltern" form mails. Don't file routine invoices or receipts.
+3. For anything worth keeping (school/therapy/Gemeinde emails about Emily, bookings, confirmations, renewals, purchases I'd want to look up later, real people asking me something): file it with file_record (clear English title, real date, area, 1-3 sentence summary, link = Outlook webLink, message_id = internetMessageId). It skips duplicates already filed.
+4. Add tasks with add_task where someone needs something from me or Miriam (school replies default to owner Miriam), and mark waiting_on_others tasks done if the reply has arrived. Check Sent first so you don't add a reply I already sent.
+5. Update an area's status note if something changed.
+Never send, reply to, move or delete any email. Finish with 2-4 lines: what you filed and any new tasks.`;
+const claudeUrl = (prompt) => 'https://claude.ai/new?q=' + encodeURIComponent(prompt);
+const REFRESH = html`<path d="M21 12a9 9 0 1 1-3-6.7"></path><path d="M21 3v6h-6"></path>`;
+const MAIL = html`<rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M3 7l9 6 9-6"></path>`;
+
 // snippet text with [[match]] markers -> highlighted spans
 const Snip = ({ text }) => html`<span class="snip">${String(text).split(/(\[\[.*?\]\])/).map((p) => p.startsWith('[[') ? html`<mark>${p.slice(2, -2)}</mark>` : p)}</span>`;
 
@@ -145,7 +157,7 @@ const Section = ({ title, children, right }) => html`<div>
 </div>`;
 
 // ---------- Today list ----------
-function TodayList({ data, stats, selected, open, act, showStats, wide, showGear }) {
+function TodayList({ data, stats, selected, open, act, showStats, wide, showGear, onReload }) {
   const t = data.date;
   const areaName = (id) => data.areas.find((a) => a.id === id)?.name ?? '';
   const tasks = data.tasks;
@@ -168,10 +180,15 @@ function TodayList({ data, stats, selected, open, act, showStats, wide, showGear
     }),
   ];
   const dateLabel = new Date().toLocaleDateString('en-GB', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' });
+  const [spin, setSpin] = useState(false);
   return html`<div>
     <div class="head">
       <div><div class="date">${dateLabel}</div><h1>Today</h1></div>
-      ${showGear ? html`<button class="iconbtn" aria-label="Settings" onClick=${() => open({ kind: 'settings' })}><${Icon} d=${GEAR} /></button>` : null}
+      <div class="headbtns">
+        <a class="pill" href=${claudeUrl(MAIL_PROMPT)} target="_blank" rel="noopener"><${Icon} d=${MAIL} size=${16} /><span class="lbl">Check mail now</span></a>
+        <button class=${'iconbtn' + (spin ? ' spin' : '')} aria-label="Reload" title="Reload" onClick=${async () => { setSpin(true); try { await onReload?.(); } finally { setSpin(false); } }}><${Icon} d=${REFRESH} /></button>
+        ${showGear ? html`<button class="iconbtn" aria-label="Settings" onClick=${() => open({ kind: 'settings' })}><${Icon} d=${GEAR} /></button>` : null}
+      </div>
     </div>
     ${showStats ? html`<${StatsStrip} stats=${stats} onOpen=${() => open({ kind: 'home' })} />` : null}
     <${Section} title="Know right now">
@@ -656,7 +673,7 @@ function App({ session }) {
         ? html`<${AreaPage} ...${common} areaId=${areaId} onBack=${layout === 'three' ? null : () => setAreaId(null)} />`
         : html`<${AreasList} data=${data} openArea=${(id) => setAreaId(id)} />`;
     }
-    return html`<${TodayList} ...${common} stats=${stats} showStats=${layout !== 'three'} wide=${layout === 'three'} showGear=${layout === 'two'} />`;
+    return html`<${TodayList} ...${common} stats=${stats} showStats=${layout !== 'three'} wide=${layout === 'three'} showGear=${layout === 'two'} onReload=${() => reload(true)} />`;
   };
   const banner = err ? html`<div class="card empty err" style="margin-bottom:10px">Offline or error: showing last saved view. ${err}</div>` : null;
 
