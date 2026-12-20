@@ -37,9 +37,30 @@ const store = {
 };
 
 function useSize() {
-  const get = () => ({ w: window.innerWidth, h: window.innerHeight });
+  // iOS home-screen apps sometimes report the portrait size at launch and fire no resize afterwards,
+  // so measure again a few times after start, on rotation, and whenever the app comes back to the front.
+  const get = () => ({
+    w: Math.round(window.visualViewport?.width || document.documentElement.clientWidth || window.innerWidth),
+    h: Math.round(window.visualViewport?.height || document.documentElement.clientHeight || window.innerHeight),
+  });
   const [s, setS] = useState(get);
-  useEffect(() => { const f = () => setS(get()); addEventListener('resize', f); addEventListener('orientationchange', f); return () => { removeEventListener('resize', f); removeEventListener('orientationchange', f); }; }, []);
+  useEffect(() => {
+    const f = () => setS((old) => { const n = get(); return n.w === old.w && n.h === old.h ? old : n; });
+    const timers = [50, 250, 600, 1200, 2500].map((t) => setTimeout(f, t));
+    const later = () => [100, 400].forEach((t) => setTimeout(f, t));
+    const mq = matchMedia('(orientation: landscape)');
+    addEventListener('resize', f); addEventListener('orientationchange', later); addEventListener('pageshow', later);
+    document.addEventListener('visibilitychange', later);
+    window.visualViewport?.addEventListener('resize', f);
+    mq.addEventListener?.('change', later);
+    return () => {
+      timers.forEach(clearTimeout);
+      removeEventListener('resize', f); removeEventListener('orientationchange', later); removeEventListener('pageshow', later);
+      document.removeEventListener('visibilitychange', later);
+      window.visualViewport?.removeEventListener('resize', f);
+      mq.removeEventListener?.('change', later);
+    };
+  }, []);
   return s;
 }
 const RAIL_ICONS = {
