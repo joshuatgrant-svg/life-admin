@@ -9,7 +9,7 @@ const db = createClient(
   { auth: { persistSession: false } },
 );
 
-const SERVER = { name: "life-admin", version: "1.3.0" };
+const SERVER = { name: "life-admin", version: "1.4.0" };
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const TZ = "Europe/Zurich";
 
@@ -94,7 +94,7 @@ async function getToday(_a: Args) {
       .is("seen_at", null).neq("type", "training").order("created_at", { ascending: false }).limit(40),
     db.from("records").select("id,title,type,occurred_on,area_id,summary")
       .in("type", ["appointment", "training"]).eq("occurred_on", t),
-    db.from("records").select("id,title,type,expires_on,area_id,amount,currency")
+    db.from("records").select("id,title,type,expires_on,area_id,amount,currency,renewal_handled_for")
       .not("expires_on", "is", null).gte("expires_on", t).lte("expires_on", month).order("expires_on"),
   ]);
   for (const r of [tasksR, unseenR, todayR, expR]) if (r.error) throw r.error;
@@ -104,7 +104,9 @@ async function getToday(_a: Args) {
   const tasks = named(tasksR.data!.filter((x: Args) => !(subAreas.has(x.area_id) && x.due_date && x.due_date > month)), names);
   const byDue = (a: Args, b: Args) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999");
   const todos = tasks.filter((x) => x.kind === "todo");
-  const exp = named(expR.data!, names);
+  // renewals Josh ticked as handled stay hidden until expires_on moves to the next renewal
+  const exp = named(expR.data!.filter((r: Args) => r.renewal_handled_for !== r.expires_on), names)
+    .map(({ renewal_handled_for: _h, ...r }) => r);
 
   let stats: unknown;
   try {
@@ -411,7 +413,7 @@ const TOOLS: { name: string; description: string; inputSchema: any; annotations?
   {
     name: "file_record",
     description:
-      "File something worth keeping: an email, purchase, confirmation, appointment, meeting recap, note or today's training. This is the repository behind questions like 'when did I buy X?', so always give a clear title, the real date it happened (occurred_on), the area and a 1–3 sentence English summary. Use expires_on for renewals, passes and warranties. Skips duplicates by link. New records show under 'happened' until marked seen (mark_seen: true to skip that).",
+      "File something worth keeping: an email, purchase, confirmation, appointment, meeting recap, note or today's training. This is the repository behind questions like 'when did I buy X?', so always give a clear title, the real date it happened (occurred_on), the area and a 1–3 sentence English summary. Use expires_on for renewals, passes and warranties; when a renewal has gone through, update the existing record's expires_on to the next renewal date instead of filing a duplicate. Skips duplicates by link. New records show under 'happened' until marked seen (mark_seen: true to skip that).",
     inputSchema: {
       type: "object",
       properties: {

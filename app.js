@@ -57,7 +57,7 @@ async function loadToday() {
     sb.from('records').select('id,title,type,occurred_on,area_id,summary,created_at').is('seen_at', null).neq('type', 'training')
       .order('created_at', { ascending: false }).limit(40),
     sb.from('records').select('id,title,type,occurred_on,area_id,summary').in('type', ['appointment', 'training']).eq('occurred_on', t),
-    sb.from('records').select('id,title,type,expires_on,area_id,amount,currency').not('expires_on', 'is', null).gte('expires_on', t).lte('expires_on', addDays(t, 30))
+    sb.from('records').select('id,title,type,expires_on,area_id,amount,currency,renewal_handled_for').not('expires_on', 'is', null).gte('expires_on', t).lte('expires_on', addDays(t, 30))
       .order('expires_on'),
   ]);
   for (const r of rs) if (r.error) throw r.error;
@@ -66,7 +66,8 @@ async function loadToday() {
   const subs = new Set(areas.filter((a) => /subscription|membership/i.test(a.name)).map((a) => a.id));
   const soon = addDays(t, 30);
   const tasks = allTasks.filter((x) => !(subs.has(x.area_id) && x.due_date && x.due_date > soon));
-  return { date: t, areas, tasks, unseen, dated, expiring, at: Date.now() };
+  const live = expiring.filter((r) => r.renewal_handled_for !== r.expires_on);
+  return { date: t, areas, tasks, unseen, dated, expiring: live, at: Date.now() };
 }
 
 async function loadStats() {
@@ -164,8 +165,9 @@ function WaitRow({ task, sel, onOpen }) {
   </div>`;
 }
 
-function RecRow({ rec, sel, onOpen, meta, areaName, color }) {
+function RecRow({ rec, sel, onOpen, meta, areaName, color, onTick, tickLabel }) {
   return html`<div class=${'row' + (sel ? ' sel' : '')} role="button" tabindex="0" onClick=${onOpen} onKeyDown=${onEnter(onOpen)}>
+    ${onTick ? html`<button class="tick" aria-label=${(tickLabel || 'Mark handled') + ': ' + rec.title} onClick=${(e) => { e.stopPropagation(); onTick(); }}></button>` : null}
     <span class="t"><span class="tt">${rec.title}</span>${rec.snippet && rec.snippet.includes('[[') ? html`<${Snip} text=${rec.snippet} />` : null}${areaName ? html`<span class="sub">${color ? html`<span class="dot" style=${'background:' + color}></span>` : null}${areaName}</span>` : null}</span>
     <span class="m">${meta ?? dayMonth(rec.occurred_on)}</span>
   </div>`;
@@ -429,11 +431,11 @@ function TodayList({ data, stats, selected, open, act, wide, showGear, showCaptu
   const tRow = (x) => (x.kind === 'waiting_on_others'
     ? html`<${WaitRow} key=${x.id} task=${x} sel=${isSel('task', x.id)} onOpen=${() => open({ kind: 'task', id: x.id })} />`
     : html`<${TaskRow} key=${x.id} task=${x} sel=${isSel('task', x.id)} areaName=${areaName(x.area_id)} color=${color(x.area_id)}
-        onOpen=${() => open({ kind: 'task', id: x.id })} onTick=${x.kind === 'todo' ? () => act.done(x) : null} />`);
+        onOpen=${() => open({ kind: 'task', id: x.id })} onTick=${x.kind !== 'waiting_on_others' ? () => act.done(x) : null} />`);
   const training = data.dated.filter((r) => r.type === 'training');
   const know = [
     ...data.dated.filter((r) => r.type !== 'training').map((r) => html`<${RecRow} key=${r.id} rec=${r} sel=${isSel('record', r.id)} meta=${TYPE[r.type]} onOpen=${() => open({ kind: 'record', id: r.id })} />`),
-    ...data.expiring.filter((r) => r.expires_on === t).map((r) => html`<${RecRow} key=${'x' + r.id} rec=${r} sel=${isSel('record', r.id)} meta="expires today" onOpen=${() => open({ kind: 'record', id: r.id })} />`),
+    ...data.expiring.filter((r) => r.expires_on === t).map((r) => html`<${RecRow} key=${'x' + r.id} rec=${r} sel=${isSel('record', r.id)} meta="expires today" onTick=${() => act.handled(r)} onOpen=${() => open({ kind: 'record', id: r.id })} />`),
   ];
   const renewing = data.expiring.filter((r) => r.expires_on > t);
   const clear = [
@@ -468,7 +470,7 @@ function TodayList({ data, stats, selected, open, act, wide, showGear, showCaptu
     </${Section}>` : null}
     ${onOthers.length ? html`<${Section} title="Waiting on others" n=${`${onOthers.length}${late.some((x) => x.kind === 'waiting_on_others') ? '' : ', none late'}`}>${onOthers.map(tRow)}</${Section}>` : null}
     ${renewing.length ? html`<${Section} title="Renewing soon">
-      ${renewing.map((r) => html`<${RecRow} key=${'r' + r.id} rec=${r} sel=${isSel('record', r.id)} areaName=${r.amount != null ? money(r.amount, r.currency) : null}
+      ${renewing.map((r) => html`<${RecRow} key=${'r' + r.id} rec=${r} sel=${isSel('record', r.id)} onTick=${() => act.handled(r)} areaName=${r.amount != null ? money(r.amount, r.currency) : null}
         meta=${html`<b>${dayMonth(r.expires_on)}</b>in ${plural(diffDays(t, r.expires_on), 'day')}`} onOpen=${() => open({ kind: 'record', id: r.id })} />`)}
     </${Section}>` : null}
     <div class="foot">Updated ${new Date(data.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} <button class="linkbtn" onClick=${() => act.reload(true)}>Refresh</button></div>
@@ -735,7 +737,7 @@ function Home({ data, open, version, showArea }) {
     let live = true;
     Promise.all([
       sb.from('daily_stats').select('date,sleep_h,hrv,resting_hr,weight,ctl,atl').gte('date', addDays(t, -29)).lte('date', t).order('date'),
-      sb.from('records').select('id,title,type,occurred_on,expires_on,area_id')
+      sb.from('records').select('id,title,type,occurred_on,expires_on,area_id,renewal_handled_for')
         .or(`and(occurred_on.gte.${t},occurred_on.lte.${addDays(t, 200)},type.in.(appointment,training)),and(expires_on.gte.${t},expires_on.lte.${addDays(t, 6)})`),
     ]).then(([s, r]) => { if (live) { setStats(s.data ?? []); setRecs(r.data ?? []); } });
     return () => { live = false; };
@@ -748,7 +750,7 @@ function Home({ data, open, version, showArea }) {
       .map((r) => ({ key: 'r' + r.id, label: r.title, tag: TYPE[r.type], go: () => open({ kind: 'record', id: r.id }) })),
     ...data.tasks.filter((x) => x.due_date === d).sort((a, b) => a.kind.localeCompare(b.kind))
       .map((x) => ({ key: 't' + x.id, label: x.title, tag: x.kind === 'waiting_on_others' ? 'Reply due' : x.kind === 'waiting_on_me' ? 'Decide' : 'Due', go: () => open({ kind: 'task', id: x.id }) })),
-    ...recs.filter((r) => r.expires_on === d).map((r) => ({ key: 'e' + r.id, label: r.title, tag: 'Renews', go: () => open({ kind: 'record', id: r.id }) })),
+    ...recs.filter((r) => r.expires_on === d && r.renewal_handled_for !== r.expires_on).map((r) => ({ key: 'e' + r.id, label: r.title, tag: 'Renews', go: () => open({ kind: 'record', id: r.id }) })),
   ];
   const dayLabel = (d, i) => html`${i === 0 ? 'Today' : fmt(d, { weekday: 'short' })} <span class="muted" style="font-weight:500">${fmt(d, { day: 'numeric' })}</span>`;
   const weekRows = [];
@@ -905,6 +907,9 @@ function App({ session }) {
   const [version, setVersion] = useState(0);
   const [query, setQuery] = useState('');
   const searchRef = useRef(null);
+  const [toast, setToast] = useState(null); // { text, undo }
+  const toastTimer = useRef(null);
+  const showToast = (t) => { clearTimeout(toastTimer.current); setToast(t); toastTimer.current = setTimeout(() => setToast(null), 6000); };
 
   const reload = useCallback(async (withStats) => {
     try {
@@ -941,7 +946,14 @@ function App({ session }) {
   const act = useMemo(() => ({
     reload,
     addTask: async (row) => { const r = await sb.from('tasks').insert(row); if (!r.error) reload(); return r; },
-    done: async (t) => { await sb.from('tasks').update({ done_at: new Date().toISOString() }).eq('id', t.id); reload(); },
+    done: async (t) => {
+      await sb.from('tasks').update({ done_at: new Date().toISOString() }).eq('id', t.id); reload();
+      showToast({ text: `Done: ${t.title}`, undo: async () => { await sb.from('tasks').update({ done_at: null }).eq('id', t.id); reload(); } });
+    },
+    handled: async (r) => {
+      await sb.from('records').update({ renewal_handled_for: r.expires_on }).eq('id', r.id); reload();
+      showToast({ text: `Handled until the next renewal: ${r.title}`, undo: async () => { await sb.from('records').update({ renewal_handled_for: null }).eq('id', r.id); reload(); } });
+    },
     undone: async (t) => { await sb.from('tasks').update({ done_at: null }).eq('id', t.id); reload(); },
     push: async (t, n) => {
       const base = t.due_date && t.due_date > today() ? t.due_date : today();
@@ -969,6 +981,8 @@ function App({ session }) {
     }
     return html`<${TodayList} ...${common} stats=${stats} wide=${layout === 'three'} showGear=${layout === 'two' && !rail} showCapture=${layout !== 'one'} onReload=${() => reload(true)} />`;
   };
+  const toastEl = toast ? html`<div class="undo" role="status"><span>${toast.text}</span>
+    <button onClick=${async () => { const u = toast.undo; setToast(null); await u?.(); }}>Undo</button></div>` : null;
   const banner = err ? html`<div class="card empty err" style="margin-bottom:10px">Offline or error: showing last saved view. ${err}</div>` : null;
 
   if (layout === 'one') {
@@ -983,6 +997,7 @@ function App({ session }) {
       </nav>
       </div>
       ${sel ? html`<div class="overlay"><button class="back" onClick=${() => setSel(null)}>‹ Back</button><${Detail} sel=${sel} ...${detailProps} /></div>` : null}
+      ${toastEl}
     </div>`;
   }
 
@@ -997,7 +1012,7 @@ function App({ session }) {
         class=${tab === k ? 'on' : ''} aria-current=${tab === k ? 'page' : null} onClick=${() => go(k)}><${Icon} d=${ic} size=${22} />${l}</button>`)}
       <button class=${!sel || sel.kind === 'home' ? 'on' : ''} aria-label="Overview: this week and health" onClick=${() => open({ kind: 'home' })}><${Icon} d=${RAIL_ICONS.overview} size=${22} />Overview</button>
       <button class=${sel?.kind === 'settings' ? 'on' : ''} onClick=${() => open({ kind: 'settings' })}><${Icon} d=${GEAR} size=${22} />Settings</button>
-    </nav></div></div>`;
+    </nav></div>${toastEl}</div>`;
   }
 
   if (layout === 'two') {
@@ -1011,7 +1026,7 @@ function App({ session }) {
         ${banner}${listContent()}
       </div>
       <div class="detail"><${Detail} sel=${sel} ...${detailProps} /></div>
-    </div></div>`;
+    </div>${toastEl}</div>`;
   }
 
   // three panes (Mac / Windows / big iPad)
@@ -1037,6 +1052,7 @@ function App({ session }) {
       <div class="list">${banner}${listContent()}</div>
       <div class="detail"><${Detail} sel=${sel} ...${detailProps} /></div>
     </div>
+    ${toastEl}
   </div>`;
 }
 
