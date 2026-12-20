@@ -36,11 +36,16 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
 
-function useWidth() {
-  const [w, setW] = useState(window.innerWidth);
-  useEffect(() => { const f = () => setW(window.innerWidth); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []);
-  return w;
+function useSize() {
+  const get = () => ({ w: window.innerWidth, h: window.innerHeight });
+  const [s, setS] = useState(get);
+  useEffect(() => { const f = () => setS(get()); addEventListener('resize', f); addEventListener('orientationchange', f); return () => { removeEventListener('resize', f); removeEventListener('orientationchange', f); }; }, []);
+  return s;
 }
+const RAIL_ICONS = {
+  today: html`<rect x="4" y="5" width="16" height="15" rx="2"></rect><path d="M4 10h16M9 3v4M15 3v4"></path>`,
+  areas: html`<rect x="4" y="4" width="7" height="7" rx="1.5"></rect><rect x="13" y="4" width="7" height="7" rx="1.5"></rect><rect x="4" y="13" width="7" height="7" rx="1.5"></rect><rect x="13" y="13" width="7" height="7" rx="1.5"></rect>`,
+};
 
 // ---------- data ----------
 async function loadToday() {
@@ -886,8 +891,9 @@ function NewPassword({ done }) {
 
 // ---------- app ----------
 function App({ session }) {
-  const width = useWidth();
+  const { w: width, h: height } = useSize();
   const layout = width >= 1100 ? 'three' : width >= 700 ? 'two' : 'one';
+  const rail = layout === 'two' && width > height; // unfolded Duo in landscape: thumb-side nav on the right
   const [data, setData] = useState(() => store.get('cache.today', null));
   const [stats, setStats] = useState(() => store.get('cache.stats', null));
   const [err, setErr] = useState('');
@@ -960,7 +966,7 @@ function App({ session }) {
         ? html`<${AreaPage} ...${common} areaId=${areaId} onBack=${layout === 'three' ? null : () => setAreaId(null)} />`
         : html`<${AreasList} data=${data} openArea=${(id) => setAreaId(id)} />`;
     }
-    return html`<${TodayList} ...${common} stats=${stats} wide=${layout === 'three'} showGear=${layout === 'two'} showCapture=${layout !== 'one'} onReload=${() => reload(true)} />`;
+    return html`<${TodayList} ...${common} stats=${stats} wide=${layout === 'three'} showGear=${layout === 'two' && !rail} showCapture=${layout !== 'one'} onReload=${() => reload(true)} />`;
   };
   const banner = err ? html`<div class="card empty err" style="margin-bottom:10px">Offline or error: showing last saved view. ${err}</div>` : null;
 
@@ -977,6 +983,19 @@ function App({ session }) {
       </div>
       ${sel ? html`<div class="overlay"><button class="back" onClick=${() => setSel(null)}>‹ Back</button><${Detail} sel=${sel} ...${detailProps} /></div>` : null}
     </div>`;
+  }
+
+  if (layout === 'two' && rail) {
+    const go = (k) => { if (k === tab && k === 'areas') setAreaId(null); setTab(k); if (sel?.kind === 'settings') setSel(null); };
+    return html`<div class="shell rail-on"><div class="railwrap"><div class="cols wide">
+      <div class="list">${banner}${listContent()}</div>
+      <div class="detail"><${Detail} sel=${sel} ...${detailProps} /></div>
+    </div>
+    <nav class="rail" aria-label="Sections">
+      ${[['today', 'Today', RAIL_ICONS.today], ['areas', 'Areas', RAIL_ICONS.areas], ['search', 'Search', SEARCH]].map(([k, l, ic]) => html`<button key=${k}
+        class=${tab === k && sel?.kind !== 'settings' ? 'on' : ''} aria-current=${tab === k ? 'page' : null} onClick=${() => go(k)}><${Icon} d=${ic} size=${22} />${l}</button>`)}
+      <button class=${sel?.kind === 'settings' ? 'on' : ''} onClick=${() => open({ kind: 'settings' })}><${Icon} d=${GEAR} size=${22} />Settings</button>
+    </nav></div></div>`;
   }
 
   if (layout === 'two') {

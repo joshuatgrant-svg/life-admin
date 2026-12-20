@@ -222,3 +222,14 @@ details.more summary { cursor: pointer; color: var(--accent-text); font-weight: 
 .cb { width: 22px; height: 22px; margin: 2px 0 0; accent-color: var(--accent); flex: none; }
 .sheet { max-width: 720px; margin: 0 auto; }
 @media (min-width: 760px) { .sheet { left: 50%; transform: translateX(-50%); width: 720px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); } }
+
+/* thumb rail on the right (unfolded Duo, landscape) */
+.shell.rail-on { padding-right: 0; }
+.railwrap { flex: 1; display: flex; min-height: 0; }
+.railwrap > .cols { min-width: 0; }
+.rail { flex: none; width: max(92px, env(safe-area-inset-right)); display: flex; flex-direction: column; justify-content: center; gap: 8px;
+  padding: 110px 10px calc(24px + env(safe-area-inset-bottom)); }
+.rail button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 68px; border: none; background: none;
+  border-radius: 18px; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; }
+.rail button:hover { background: var(--hover); }
+.rail button.on { background: var(--sel); color: var(--text); font-weight: 700; }
